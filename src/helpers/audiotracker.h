@@ -424,17 +424,19 @@ struct MprisPausedInfo {
     QSet<QString> appIds;
 };
 
-inline QList<AudioStream> queryMprisPlayingStreams()
+inline void queryMprisState(QList<AudioStream> &playingOut,
+                            MprisPausedInfo &pausedOut,
+                            const QDBusConnection &bus = QDBusConnection::sessionBus())
 {
-    QList<AudioStream> streams;
-    QDBusConnection bus = QDBusConnection::sessionBus();
+    playingOut.clear();
+    pausedOut = MprisPausedInfo{};
     if (!bus.isConnected()) {
-        return streams;
+        return;
     }
 
     auto iface = bus.interface();
     if (!iface) {
-        return streams;
+        return;
     }
 
     const QStringList services = iface->registeredServiceNames();
@@ -449,7 +451,7 @@ inline QList<AudioStream> queryMprisPlayingStreams()
             QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("GetAll")
         );
         playerMsg << QStringLiteral("org.mpris.MediaPlayer2.Player");
-        QDBusMessage playerReply = bus.call(playerMsg);
+        QDBusMessage playerReply = bus.call(playerMsg, QDBus::Block, 50);
         if (playerReply.type() != QDBusMessage::ReplyMessage || playerReply.arguments().isEmpty()) {
             continue;
         }
@@ -461,7 +463,9 @@ inline QList<AudioStream> queryMprisPlayingStreams()
         }
 
         const QString status = playerProps.value(QStringLiteral("PlaybackStatus")).toString();
-        if (status != QStringLiteral("Playing")) {
+        if (status != QStringLiteral("Playing")
+            && status != QStringLiteral("Paused")
+            && status != QStringLiteral("Stopped")) {
             continue;
         }
 
@@ -488,6 +492,21 @@ inline QList<AudioStream> queryMprisPlayingStreams()
             }
         }
 
+        if (status == QStringLiteral("Paused") || status == QStringLiteral("Stopped")) {
+            if (pid > 0) {
+                pausedOut.pids.insert(pid);
+                const QString cgroup = getPidCgroupScope(pid);
+                if (!cgroup.isEmpty()) {
+                    pausedOut.cgroupScopes.insert(cgroup);
+                }
+            }
+            const QString svcSuffix = svc.mid(23);
+            if (!svcSuffix.isEmpty()) {
+                pausedOut.appIds.insert(svcSuffix.toLower());
+            }
+            continue;
+        }
+
         // Query root MediaPlayer2 properties for DesktopEntry and Identity
         QString desktopEntry;
         QString identity;
@@ -496,7 +515,7 @@ inline QList<AudioStream> queryMprisPlayingStreams()
             QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("GetAll")
         );
         rootMsg << QStringLiteral("org.mpris.MediaPlayer2");
-        QDBusMessage rootReply = bus.call(rootMsg);
+        QDBusMessage rootReply = bus.call(rootMsg, QDBus::Block, 50);
         if (rootReply.type() == QDBusMessage::ReplyMessage && !rootReply.arguments().isEmpty()) {
             const QVariant rootVal = rootReply.arguments().at(0);
             if (rootVal.userType() == qMetaTypeId<QDBusArgument>()) {
@@ -510,9 +529,16 @@ inline QList<AudioStream> queryMprisPlayingStreams()
         QString appId = !desktopEntry.isEmpty() ? desktopEntry : svc.mid(23); // strip "org.mpris.MediaPlayer2."
 
         if (pid > 0 || !cgroupScope.isEmpty() || !appId.isEmpty()) {
-            streams.append({pid, title.trimmed(), identity.trimmed(), appId.trimmed(), cgroupScope.trimmed()});
+            playingOut.append({pid, title.trimmed(), identity.trimmed(), appId.trimmed(), cgroupScope.trimmed()});
         }
     }
+}
+
+inline QList<AudioStream> queryMprisPlayingStreams(const QDBusConnection &bus = QDBusConnection::sessionBus())
+{
+    QList<AudioStream> streams;
+    MprisPausedInfo paused;
+    queryMprisState(streams, paused, bus);
     return streams;
 }
 
@@ -528,75 +554,11 @@ inline QSet<pid_t> queryMprisPlayingPids()
     return pids;
 }
 
-inline MprisPausedInfo queryMprisPausedInfo()
+inline MprisPausedInfo queryMprisPausedInfo(const QDBusConnection &bus = QDBusConnection::sessionBus())
 {
+    QList<AudioStream> streams;
     MprisPausedInfo info;
-    QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!bus.isConnected()) {
-        return info;
-    }
-
-    auto iface = bus.interface();
-    if (!iface) {
-        return info;
-    }
-
-    const QStringList services = iface->registeredServiceNames();
-    for (const QString &svc : services) {
-        if (!svc.startsWith(QStringLiteral("org.mpris.MediaPlayer2."))) {
-            continue;
-        }
-
-        QDBusMessage playerMsg = QDBusMessage::createMethodCall(
-            svc, QStringLiteral("/org/mpris/MediaPlayer2"),
-            QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("GetAll")
-        );
-        playerMsg << QStringLiteral("org.mpris.MediaPlayer2.Player");
-        QDBusMessage playerReply = bus.call(playerMsg);
-        if (playerReply.type() != QDBusMessage::ReplyMessage || playerReply.arguments().isEmpty()) {
-            continue;
-        }
-
-        QVariantMap playerProps;
-        const QVariant argVal = playerReply.arguments().at(0);
-        if (argVal.userType() == qMetaTypeId<QDBusArgument>()) {
-            playerProps = qdbus_cast<QVariantMap>(argVal.value<QDBusArgument>());
-        }
-
-        const QString status = playerProps.value(QStringLiteral("PlaybackStatus")).toString();
-        if (status == QStringLiteral("Paused") || status == QStringLiteral("Stopped")) {
-            pid_t pid = 0;
-            if (playerProps.contains(QStringLiteral("Metadata"))) {
-                const QVariant metaVal = playerProps.value(QStringLiteral("Metadata"));
-                if (metaVal.userType() == qMetaTypeId<QDBusArgument>()) {
-                    const QVariantMap metaMap = qdbus_cast<QVariantMap>(metaVal.value<QDBusArgument>());
-                    if (metaMap.contains(QStringLiteral("kde:pid"))) {
-                        pid = static_cast<pid_t>(metaMap.value(QStringLiteral("kde:pid")).toInt());
-                    }
-                }
-            }
-
-            if (pid <= 0) {
-                QDBusReply<uint> pidReply = iface->servicePid(svc);
-                if (pidReply.isValid() && pidReply.value() > 0) {
-                    pid = static_cast<pid_t>(pidReply.value());
-                }
-            }
-
-            if (pid > 0) {
-                info.pids.insert(pid);
-                const QString cgroup = getPidCgroupScope(pid);
-                if (!cgroup.isEmpty()) {
-                    info.cgroupScopes.insert(cgroup);
-                }
-            }
-
-            const QString svcSuffix = svc.mid(23);
-            if (!svcSuffix.isEmpty()) {
-                info.appIds.insert(svcSuffix.toLower());
-            }
-        }
-    }
+    queryMprisState(streams, info, bus);
     return info;
 }
 
@@ -770,14 +732,115 @@ class AudioTracker {
 public:
     AudioTracker() = default;
 
-    void refresh(const QList<WindowInfo> &knownWindows)
+    struct Snapshot {
+        QList<AudioStream> activeStreams;
+        QSet<pid_t> playingPids;
+        QList<WindowInfo> knownWindows;
+        QHash<QString, bool> playingCache;
+    };
+
+    static QString makeWindowLookupKey(pid_t winPid, const QString &winCaption, const QString &windowClass)
     {
+        return QStringLiteral("%1|%2|%3").arg(winPid).arg(winCaption, windowClass);
+    }
+
+    static bool evaluateWindowPlaying(pid_t winPid,
+                                      const QString &winCaption,
+                                      const QString &windowClass,
+                                      const QList<AudioStream> &activeStreams,
+                                      const QList<WindowInfo> &knownWindows)
+    {
+        if (winPid <= 0 || activeStreams.isEmpty()) {
+            return false;
+        }
+
+        WindowInfo thisWin(winPid, winCaption, windowClass);
+        if (thisWin.windowClass.isEmpty()) {
+            for (const auto &kw : knownWindows) {
+                if (kw.pid == winPid) {
+                    thisWin.windowClass = kw.windowClass;
+                    break;
+                }
+            }
+        }
+
+        QList<AudioStream> matchingStreams;
+        for (const auto &s : activeStreams) {
+            if (isStreamMatchingWindow(s, thisWin)) {
+                matchingStreams.append(s);
+            }
+        }
+
+        if (matchingStreams.isEmpty()) {
+            return false;
+        }
+
+        if (winCaption.trimmed().isEmpty()) {
+            return true;
+        }
+
+        QStringList specificTitles;
+        for (const auto &s : matchingStreams) {
+            if (!s.title.isEmpty() && !isGenericMediaTitle(s.title)) {
+                specificTitles.append(s.title);
+            }
+        }
+
+        if (specificTitles.isEmpty()) {
+            return true;
+        }
+
+        // Check if this window directly matches the track/media title
+        for (const auto &title : specificTitles) {
+            if (mediaTitleMatchesCaption(title, winCaption)) {
+                return true;
+            }
+        }
+
+        // Check if another known window of the same app/stream matches
+        bool anyOtherWindowMatches = false;
+        for (const auto &otherWin : knownWindows) {
+            if (otherWin.pid == winPid && otherWin.caption == winCaption) {
+                continue;
+            }
+            bool otherMatchesStream = false;
+            for (const auto &s : matchingStreams) {
+                if (isStreamMatchingWindow(s, otherWin)) {
+                    otherMatchesStream = true;
+                    break;
+                }
+            }
+            if (otherMatchesStream) {
+                for (const auto &title : specificTitles) {
+                    if (mediaTitleMatchesCaption(title, otherWin.caption)) {
+                        anyOtherWindowMatches = true;
+                        break;
+                    }
+                }
+                if (anyOtherWindowMatches) {
+                    break;
+                }
+            }
+        }
+
+        if (anyOtherWindowMatches) {
+            return false;
+        }
+
+        return true;
+    }
+
+    static Snapshot collectSnapshot(const QList<WindowInfo> &knownWindows,
+                                    const QDBusConnection &bus = QDBusConnection::sessionBus())
+    {
+        Snapshot snap;
         const pid_t selfPid = getpid();
         QList<AudioStream> streams;
 
-        // 1. Authoritative MPRIS state
-        const QList<AudioStream> mprisPlaying = queryMprisPlayingStreams();
-        const MprisPausedInfo mprisPaused = queryMprisPausedInfo();
+        // 1. Authoritative MPRIS state (single D-Bus pass for playing + paused)
+        QList<AudioStream> mprisPlaying;
+        MprisPausedInfo mprisPaused;
+        queryMprisState(mprisPlaying, mprisPaused, bus);
         streams.append(mprisPlaying);
 
         QSet<pid_t> mprisPlayingPids;
@@ -840,27 +903,42 @@ public:
             }
         }
 
-        m_activeStreams = streams;
-        m_playingPids.clear();
+        snap.activeStreams = streams;
         for (const auto &s : streams) {
             if (s.pid > 0 && s.pid != selfPid) {
-                m_playingPids.insert(s.pid);
+                snap.playingPids.insert(s.pid);
             }
         }
 
-        // Associate active streams with known windows and record host window PIDs
+        // Associate active streams with known windows and pre-compute O(1) lookup cache off the render thread
         for (const auto &w : knownWindows) {
             if (w.pid <= 0) continue;
             for (const auto &s : streams) {
                 if (isStreamMatchingWindow(s, w)) {
-                    m_playingPids.insert(w.pid);
+                    snap.playingPids.insert(w.pid);
                     break;
                 }
             }
+            const bool playing = evaluateWindowPlaying(w.pid, w.caption, w.windowClass, streams, knownWindows);
+            snap.playingCache.insert(makeWindowLookupKey(w.pid, w.caption, w.windowClass), playing);
         }
 
-        m_knownWindows = knownWindows;
+        snap.knownWindows = knownWindows;
+        return snap;
+    }
+
+    void applySnapshot(const Snapshot &snap)
+    {
+        m_activeStreams = snap.activeStreams;
+        m_playingPids = snap.playingPids;
+        m_knownWindows = snap.knownWindows;
+        m_playingLookupCache = snap.playingCache;
         m_lastRefresh = QDateTime::currentDateTime();
+    }
+
+    void refresh(const QList<WindowInfo> &knownWindows)
+    {
+        applySnapshot(collectSnapshot(knownWindows));
     }
 
     void refresh(const QList<QPair<pid_t, QString>> &knownWindows = {})
@@ -881,80 +959,15 @@ public:
             return false;
         }
 
-        WindowInfo thisWin(winPid, winCaption, windowClass);
-        if (thisWin.windowClass.isEmpty()) {
-            for (const auto &kw : m_knownWindows) {
-                if (kw.pid == winPid) {
-                    thisWin.windowClass = kw.windowClass;
-                    break;
-                }
-            }
+        const QString key = makeWindowLookupKey(winPid, winCaption, windowClass);
+        auto it = m_playingLookupCache.constFind(key);
+        if (it != m_playingLookupCache.constEnd()) {
+            return it.value();
         }
 
-        QList<AudioStream> matchingStreams;
-        for (const auto &s : m_activeStreams) {
-            if (isStreamMatchingWindow(s, thisWin)) {
-                matchingStreams.append(s);
-            }
-        }
-
-        if (matchingStreams.isEmpty()) {
-            return false;
-        }
-
-        if (winCaption.trimmed().isEmpty()) {
-            return true;
-        }
-
-        QStringList specificTitles;
-        for (const auto &s : matchingStreams) {
-            if (!s.title.isEmpty() && !isGenericMediaTitle(s.title)) {
-                specificTitles.append(s.title);
-            }
-        }
-
-        if (specificTitles.isEmpty()) {
-            return true;
-        }
-
-        // Check if this window directly matches the track/media title
-        for (const auto &title : specificTitles) {
-            if (mediaTitleMatchesCaption(title, winCaption)) {
-                return true;
-            }
-        }
-
-        // Check if another known window of the same app/stream matches
-        bool anyOtherWindowMatches = false;
-        for (const auto &otherWin : m_knownWindows) {
-            if (otherWin.pid == winPid && otherWin.caption == winCaption) {
-                continue;
-            }
-            bool otherMatchesStream = false;
-            for (const auto &s : matchingStreams) {
-                if (isStreamMatchingWindow(s, otherWin)) {
-                    otherMatchesStream = true;
-                    break;
-                }
-            }
-            if (otherMatchesStream) {
-                for (const auto &title : specificTitles) {
-                    if (mediaTitleMatchesCaption(title, otherWin.caption)) {
-                        anyOtherWindowMatches = true;
-                        break;
-                    }
-                }
-                if (anyOtherWindowMatches) {
-                    break;
-                }
-            }
-        }
-
-        if (anyOtherWindowMatches) {
-            return false;
-        }
-
-        return true;
+        const bool res = evaluateWindowPlaying(winPid, winCaption, windowClass, m_activeStreams, m_knownWindows);
+        m_playingLookupCache.insert(key, res);
+        return res;
     }
 
     const QSet<pid_t> &playingPids() const
@@ -976,6 +989,7 @@ public:
     {
         m_playingPids = pids;
         m_activeStreams.clear();
+        m_playingLookupCache.clear();
         for (pid_t p : pids) {
             m_activeStreams.append({p, QString(), QString(), QString(), QString()});
         }
@@ -985,6 +999,7 @@ public:
     {
         m_activeStreams = streams;
         m_playingPids.clear();
+        m_playingLookupCache.clear();
         for (const auto &s : streams) {
             if (s.pid > 0) {
                 m_playingPids.insert(s.pid);
@@ -1016,6 +1031,7 @@ private:
     QSet<pid_t> m_playingPids;
     QList<AudioStream> m_activeStreams;
     QList<WindowInfo> m_knownWindows;
+    mutable QHash<QString, bool> m_playingLookupCache;
     QDateTime m_lastRefresh;
 };
 

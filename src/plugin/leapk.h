@@ -23,6 +23,7 @@
 
 #include <QColor>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QList>
 #include <QMap>
 #include <QPointer>
@@ -30,9 +31,12 @@
 #include <QRectF>
 #include <QSet>
 #include <QString>
+#include <QThread>
 #include <QTimer>
 #include <QVector2D>
+#include <atomic>
 #include <memory>
+#include <utility>
 
 #include "ambilightalgorithm.h"
 #include "colortransition.h"
@@ -78,6 +82,8 @@ struct OutlineLayer {
 
 struct OutlineCache {
     QList<OutlineLayer> layers;
+    QList<QVector2D> glowVertices;
+    qreal cachedGlowRadius = -1.0;
     QRectF outerRect;
     QRectF innerRect;
     qreal outerRadius = 0;
@@ -144,6 +150,8 @@ public:
                      int mask,
                      const OutlineRegion &deviceRegion,
                      OutlineOutput *screen) override;
+
+    void postPaintScreen() override;
 
 #if defined(ACTIVE_WINDOW_OUTLINE_BOOL_PAINT_WINDOW) || defined(ACTIVE_WINDOW_OUTLINE_BOOL_DRAW_WINDOW) || defined(ACTIVE_WINDOW_OUTLINE_BOOL_PAINT_SCREEN)
     bool paintWindow(const RenderTarget &renderTarget,
@@ -337,6 +345,8 @@ private:
     void exitAudioFilterMode();
     bool isWorkspacePlayingAudio(int wsIndex) const;
     void updateAudioTrackingState(bool forceImmediateRefresh = false);
+    void triggerAsyncAudioRefresh(bool forceRepaintOnChange = true);
+    void clearHudRenderCaches() const;
     void enterSearchMode();
     void exitSearchMode();
     void toggleSearchMode();
@@ -769,6 +779,8 @@ private:
     bool m_audioFilterModeActive = false;
     OutlineAudio::AudioTracker m_audioTracker;
     QTimer *m_audioRefreshTimer = nullptr;
+    std::shared_ptr<std::atomic<bool>> m_aliveFlag = std::make_shared<std::atomic<bool>>(true);
+    std::atomic<bool> m_audioRefreshInFlight{false};
     bool m_searchModeActive = false;
     QString m_searchQuery;
     int m_searchScope = 1;
@@ -814,15 +826,20 @@ private:
     mutable QRectF m_hudHeaderScreenRect;
     mutable QRectF m_hudHintBarScreenRect;
     QList<QPair<QRectF, EffectWindow *>> m_hudTargetPillRects;
+    QList<QPair<QRectF, EffectWindow *>> m_hudStablePillRects;
     QList<QPair<QRectF, EffectWindow *>> m_hudOnscreenBadgeRects;
     QElapsedTimer m_hudSelectAnimTimer;
     bool m_hudSelectAnimActive = false;
+    bool m_postPaintNeedsFinalAnimFrame = false;
+    mutable QHash<EffectWindow *, QRectF> m_hudLastDrawnBaseRects;
+    mutable QHash<EffectWindow *, QRectF> m_hudPrevCardBaseRects;
     QRectF m_hudCurrentMarkerRect;
     QRectF m_hudPrevMarkerRect;
     QRectF m_hudLastDrawnMarkerRect;
     int m_hudCurrentActiveDockIndex = -1;
     int m_hudPrevActiveDockIndex = -1;
     QPointer<EffectWindow> m_hudPrevActiveWindow;
+    void beginHudSelectionAnimation();
 
     // Sub-Leap Disambiguation (multi-instance window disambiguation)
     bool m_subLeapActive = false;
@@ -885,9 +902,24 @@ private:
     QList<EffectWindow *> m_hudSnapshotHistory;
     QTimer *m_historyCommitTimer = nullptr;
 
-    // Badge OpenGL texture cache
+    // Badge & HUD OpenGL texture caches (GPU-resident across animation frames)
     mutable QMap<quint64, std::shared_ptr<GLTexture>> m_badgeTextureCache;
+    mutable QHash<quint64, std::pair<std::shared_ptr<GLTexture>, QSizeF>> m_hudCardTextureCache;
+    mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudShadowTextureCache;
+    mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudMarkerTextureCache;
+    mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudDividerTextureCache;
+    mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudGroupFrameTextureCache;
+    mutable QHash<quint64, std::shared_ptr<GLTexture>> m_floatingPillTextureCache;
+    mutable QHash<quint64, std::pair<std::shared_ptr<GLTexture>, QSizeF>> m_tilingPresetTextureCache;
+    mutable std::shared_ptr<GLTexture> m_keyboardOverlayTexture;
+    mutable quint64 m_keyboardOverlayCacheKey = 0;
+    mutable quint64 m_paintFrameId = 0;
+    mutable quint64 m_headerFrameId = 0;
+    mutable QSizeF m_cachedHeaderSize;
+    mutable quint64 m_assignLettersFrameId = 0;
+    mutable QMap<QChar, EffectWindow *> m_cachedAssignLetters;
     mutable QMap<EffectWindow *, QImage> m_thumbnailCache;
+    mutable QHash<EffectWindow *, quint64> m_thumbnailRevision;
     mutable QHash<EffectWindow *, qint64> m_lastCaptureTimestamp;
     std::unique_ptr<GLTexture> m_thumbTexture;
     std::unique_ptr<GLFramebuffer> m_thumbFbo;
@@ -906,6 +938,14 @@ private:
     // Runtime animation state
     QTimer *m_animationTimer = nullptr;
     mutable QElapsedTimer m_animationClock;
+    qreal currentAnimationTimeSec() const {
+        return m_animationClock.isValid() ? (m_animationClock.nsecsElapsed() / 1000000000.0) : 0.0;
+    }
+    qreal hudSelectAnimElapsedMs() const {
+        return (m_hudSelectAnimActive && m_hudSelectAnimTimer.isValid())
+            ? (m_hudSelectAnimTimer.nsecsElapsed() / 1000000.0)
+            : 999.0;
+    }
     mutable int m_currentColorIndex = 0;
     mutable int m_nextColorIndex = 0;
     mutable bool m_isHoldingColor = true;

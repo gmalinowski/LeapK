@@ -9,6 +9,48 @@
 namespace KWin
 {
 
+namespace {
+inline void mixHash64(quint64 &h, quint64 v)
+{
+    h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+}
+
+inline quint64 hashRect64(quint64 h, const QRectF &r)
+{
+    mixHash64(h, static_cast<quint64>(qRound64(r.x() * 10.0)));
+    mixHash64(h, static_cast<quint64>(qRound64(r.y() * 10.0)));
+    mixHash64(h, static_cast<quint64>(qRound64(r.width() * 10.0)));
+    mixHash64(h, static_cast<quint64>(qRound64(r.height() * 10.0)));
+    return h;
+}
+} // namespace
+
+void ActiveWindowOutlineEffect::clearHudRenderCaches() const
+{
+    m_hudCardTextureCache.clear();
+    m_hudShadowTextureCache.clear();
+    m_hudMarkerTextureCache.clear();
+    m_hudDividerTextureCache.clear();
+    m_hudGroupFrameTextureCache.clear();
+    m_floatingPillTextureCache.clear();
+    m_tilingPresetTextureCache.clear();
+    m_keyboardOverlayTexture.reset();
+    m_keyboardOverlayCacheKey = 0;
+    m_headerFrameId = 0;
+    m_cachedHeaderSize = QSizeF();
+}
+
+void ActiveWindowOutlineEffect::beginHudSelectionAnimation()
+{
+    m_hudPrevMarkerRect = m_hudLastDrawnMarkerRect.isValid() ? m_hudLastDrawnMarkerRect : m_hudCurrentMarkerRect;
+    m_hudPrevActiveDockIndex = m_hudCurrentActiveDockIndex;
+    m_hudPrevCardBaseRects = m_hudLastDrawnBaseRects;
+    m_hudSelectAnimTimer.restart();
+    m_hudSelectAnimActive = true;
+    m_postPaintNeedsFinalAnimFrame = false;
+    updateAnimationTimer();
+}
+
 static void parseBadgeConfigFromJson(OutlineBadge::BadgeConfig &cfg, int &badgePos, int &hudPos, const QJsonObject &obj)
 {
     if (obj.contains(QStringLiteral("BadgePosition"))) {
@@ -216,7 +258,9 @@ void ActiveWindowOutlineEffect::setBadgePreview(bool active, bool showWindowBadg
     }
 
     m_badgeTextureCache.clear();
+    clearHudRenderCaches();
     m_thumbnailCache.clear();
+    m_thumbnailRevision.clear();
     m_lastCaptureTimestamp.clear();
 
     if (!m_previewSafetyTimer) {
@@ -259,7 +303,9 @@ void ActiveWindowOutlineEffect::clearBadgePreview()
         m_previewSafetyTimer->stop();
     }
     m_badgeTextureCache.clear();
+    clearHudRenderCaches();
     m_thumbnailCache.clear();
+    m_thumbnailRevision.clear();
     m_lastCaptureTimestamp.clear();
     if (effects) {
         effects->defineCursor(Qt::ArrowCursor);
@@ -1860,16 +1906,35 @@ void ActiveWindowOutlineEffect::renderFloatingPill(const RenderTarget &renderTar
 
     const qreal scale = viewport.scale();
     const auto &theme = m_badgePreviewActive ? m_previewBadgeConfig.activeTheme : m_badgeConfig.activeTheme;
-    const QImage img = OutlineBadge::renderFloatingPillImage(text, scale, bgColor, textColor, fontSizePt, maxAllowedWidth, theme, shapeOverride);
-    auto uploaded = GLTexture::upload(img);
-    if (!uploaded) {
-        return;
-    }
-    uploaded->setFilter(GL_LINEAR);
-    uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
 
-    const qreal w = img.width() / scale;
-    const qreal h = img.height() / scale;
+    quint64 pillKey = 0x517cc1b727220a95ULL;
+    mixHash64(pillKey, static_cast<quint64>(qHash(text)));
+    mixHash64(pillKey, static_cast<quint64>(bgColor.rgba()));
+    mixHash64(pillKey, static_cast<quint64>(textColor.rgba()));
+    mixHash64(pillKey, static_cast<quint64>(fontSizePt));
+    mixHash64(pillKey, static_cast<quint64>(qRound(scale * 100.0)));
+    mixHash64(pillKey, static_cast<quint64>(qRound(maxAllowedWidth)));
+    mixHash64(pillKey, static_cast<quint64>(qHash(shapeOverride)));
+    mixHash64(pillKey, static_cast<quint64>(qHash(theme.id)));
+
+    std::shared_ptr<GLTexture> uploaded = m_floatingPillTextureCache.value(pillKey);
+    if (!uploaded || uploaded->isNull()) {
+        const QImage img = OutlineBadge::renderFloatingPillImage(text, scale, bgColor, textColor, fontSizePt, maxAllowedWidth, theme, shapeOverride);
+        auto tex = GLTexture::upload(img);
+        if (!tex) {
+            return;
+        }
+        tex->setFilter(GL_LINEAR);
+        tex->setWrapMode(GL_CLAMP_TO_EDGE);
+        uploaded = std::shared_ptr<GLTexture>(tex.release());
+        if (m_floatingPillTextureCache.size() >= 16) {
+            m_floatingPillTextureCache.clear();
+        }
+        m_floatingPillTextureCache.insert(pillKey, uploaded);
+    }
+
+    const qreal w = uploaded->width() / scale;
+    const qreal h = uploaded->height() / scale;
     const QRectF destRect(centerPos.x() - w / 2.0, centerPos.y() - h / 2.0, w, h);
 
     const float x0 = destRect.left() * scale;
@@ -2307,6 +2372,13 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         }
     }
 
+    const qreal animElapsed = hudSelectAnimElapsedMs();
+    const bool isAnimActive = m_jumpMode && m_hudSelectAnimActive && (animElapsed < 250.0);
+    const bool midHudAnim = isAnimActive && !m_badgeLivePreviews;
+    const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
+    const qint64 thumbInterval = m_badgeLivePreviews ? 33 : 750;
+    const quint64 cfgThemeHash = static_cast<quint64>(qHash(cfg.activeThemeId)) ^ (static_cast<quint64>(qHash(cfg.activeThemeParamsJson)) << 1);
+
     for (int i = 0; i < targets.size(); ++i) {
         const auto &pair = targets.at(i);
         const QChar letter = pair.first;
@@ -2382,12 +2454,46 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
 
         const bool showIconOnHud = effCfg.hudShowIcon;
         const bool showThumbOnHud = effCfg.hudShowThumbnail;
-        const QIcon icon = (showIconOnHud && target) ? target->icon() : QIcon();
-        const QImage thumbnail = (showThumbOnHud && target)
-            ? captureWindowThumbnail(target, renderTarget, viewport, QSize(effCfg.hudThumbnailWidth * 2, effCfg.hudThumbnailHeight * 2))
-            : QImage();
+        if (showThumbOnHud) {
+            const qint64 lastCap = m_lastCaptureTimestamp.value(target, 0);
+            if (!m_thumbnailCache.contains(target) || (!midHudAnim && (nowMs - lastCap >= thumbInterval))) {
+                captureWindowThumbnail(target, renderTarget, viewport, QSize(effCfg.hudThumbnailWidth * 2, effCfg.hudThumbnailHeight * 2));
+            }
+        }
 
         const bool isSelected = m_searchModeActive ? (i == m_searchSelectedIndex) : (i == activeDockIndex);
+
+        quint64 cardKey = 0xcbf29ce484222325ULL;
+        mixHash64(cardKey, static_cast<quint64>(reinterpret_cast<quintptr>(target)));
+        mixHash64(cardKey, static_cast<quint64>(letter.unicode()));
+        mixHash64(cardKey, static_cast<quint64>(bgCol.rgba()));
+        mixHash64(cardKey, static_cast<quint64>(textCol.rgba()));
+        mixHash64(cardKey, static_cast<quint64>(qHash(loc)));
+        mixHash64(cardKey, static_cast<quint64>(qHash(caption)));
+        mixHash64(cardKey, static_cast<quint64>(qHash(customLabel)));
+        mixHash64(cardKey, static_cast<quint64>(qHash(recentKey)));
+        mixHash64(cardKey, static_cast<quint64>(badgeSize));
+        mixHash64(cardKey, static_cast<quint64>(qRound(scale * 100.0)));
+        mixHash64(cardKey, static_cast<quint64>(groupCount));
+        mixHash64(cardKey, static_cast<quint64>(m_hudThumbnailMode & 3));
+        mixHash64(cardKey, (isMarked ? 1ULL : 0ULL) | (isRecent ? 2ULL : 0ULL) | (isStashed ? 4ULL : 0ULL)
+            | (isPinned ? 8ULL : 0ULL) | (isPlayingAudio ? 16ULL : 0ULL) | (isSelected ? 32ULL : 0ULL)
+            | (showIconOnHud ? 64ULL : 0ULL) | (showThumbOnHud ? 128ULL : 0ULL)
+            | (effCfg.hudCardUniformWidth ? 256ULL : 0ULL) | (m_badgePreviewActive ? 512ULL : 0ULL));
+        mixHash64(cardKey, static_cast<quint64>(effCfg.hudThumbnailWidth) | (static_cast<quint64>(effCfg.hudThumbnailHeight) << 16));
+        mixHash64(cardKey, static_cast<quint64>(effCfg.hudIconSize) | (static_cast<quint64>(effCfg.cornerRadius) << 12) | (static_cast<quint64>(effCfg.opacityPercent) << 24));
+        mixHash64(cardKey, cfgThemeHash);
+        mixHash64(cardKey, m_thumbnailRevision.value(target, 0));
+
+        auto cachedIt = m_hudCardTextureCache.constFind(cardKey);
+        if (cachedIt != m_hudCardTextureCache.constEnd() && cachedIt.value().first && !cachedIt.value().first->isNull()) {
+            pills.append({cachedIt.value().first, cachedIt.value().second.width(), cachedIt.value().second.height()});
+            continue;
+        }
+
+        const QIcon icon = showIconOnHud ? target->icon() : QIcon();
+        const QImage thumbnail = showThumbOnHud ? m_thumbnailCache.value(target) : QImage();
+
         const QImage img = OutlineBadge::renderOffscreenTargetPill(effCfg, letter, bgCol, textCol, loc, caption, badgeSize, scale, customLabel,
                                                                    icon, thumbnail, isMarked, recentKey, isRecent, groupCount, isStashed, isPinned, isPlayingAudio, isSelected);
         auto uploaded = GLTexture::upload(img);
@@ -2399,7 +2505,12 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
 
         const qreal w = img.width() / scale;
         const qreal h = img.height() / scale;
-        pills.append({std::shared_ptr<GLTexture>(uploaded.release()), w, h});
+        auto texPtr = std::shared_ptr<GLTexture>(uploaded.release());
+        if (m_hudCardTextureCache.size() >= 96) {
+            m_hudCardTextureCache.clear();
+        }
+        m_hudCardTextureCache.insert(cardKey, {texPtr, QSizeF(w, h)});
+        pills.append({texPtr, w, h});
     }
 
     if (pills.isEmpty()) {
@@ -2423,15 +2534,51 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
     const QList<QRectF> rects = OutlineBadge::computeHudPillPositions(pillSizes, screenRect, hudPos, effMargin, 12.0, hudRowGap, dividerAfterIndex, 28.0, &dividerRects, activePillIdx, isZoomed);
     const QRectF activeMarkerRect = computeActiveMarkerRectForTargets(rects, targets, dividerAfterIndex, hudPos);
 
-    const qint64 animElapsed = (m_hudSelectAnimActive && m_hudSelectAnimTimer.isValid())
-        ? m_hudSelectAnimTimer.elapsed()
-        : 999;
-    const bool isAnimActive = m_jumpMode && m_hudSelectAnimActive && (animElapsed < 250);
     const qreal progress = isAnimActive ? qBound(0.0, animElapsed / 250.0, 1.0) : 1.0;
     const qreal easeOut = 1.0 - std::pow(1.0 - progress, 3.0);
 
     const int prevPillIdx = m_hudPrevActiveDockIndex;
     const qreal maxActiveScale = qBound(1.0, hudCfg.hudActiveScale, 2.0);
+
+    // Build stable target rects (without transient easeOut or audioPulse oscillation)
+    // so Spatial Keyboard / Laser overlay never re-renders during animations.
+    m_hudStablePillRects.clear();
+    m_hudStablePillRects.reserve(targets.size());
+    for (int i = 0; i < targets.size() && i < rects.size(); ++i) {
+        if (!targets.at(i).second) continue;
+        QRectF sr = rects.at(i);
+        if (i == activePillIdx && maxActiveScale > 1.001) {
+            const QPointF c = sr.center();
+            const qreal sw = sr.width() * maxActiveScale;
+            const qreal sh = sr.height() * maxActiveScale;
+            sr = QRectF(c.x() - sw / 2.0, c.y() - sh / 2.0, sw, sh);
+        }
+        m_hudStablePillRects.append({sr, targets.at(i).second});
+    }
+
+    // Smoothly interpolate base card rects from m_hudPrevCardBaseRects -> rects during 250ms transition
+    QList<QRectF> animatedBaseRects;
+    animatedBaseRects.reserve(rects.size());
+    m_hudLastDrawnBaseRects.clear();
+    for (int i = 0; i < rects.size(); ++i) {
+        QRectF baseR = rects.at(i);
+        EffectWindow *winPtr = (i < targets.size()) ? targets.at(i).second : nullptr;
+        if (isAnimActive && winPtr && m_hudPrevCardBaseRects.contains(winPtr)) {
+            const QRectF prevR = m_hudPrevCardBaseRects.value(winPtr);
+            if (prevR.isValid() && !prevR.isEmpty()) {
+                baseR = QRectF(
+                    prevR.x() + (baseR.x() - prevR.x()) * easeOut,
+                    prevR.y() + (baseR.y() - prevR.y()) * easeOut,
+                    prevR.width() + (baseR.width() - prevR.width()) * easeOut,
+                    prevR.height() + (baseR.height() - prevR.height()) * easeOut
+                );
+            }
+        }
+        if (winPtr) {
+            m_hudLastDrawnBaseRects.insert(winPtr, baseR);
+        }
+        animatedBaseRects.append(baseR);
+    }
 
     auto computeCardScale = [&](int idx) -> qreal {
         if (maxActiveScale <= 1.001) {
@@ -2446,46 +2593,48 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         return 1.0;
     };
 
-    auto computeCardRect = [&](int idx) -> QRectF {
-        if (idx < 0 || idx >= rects.size()) {
-            return QRectF();
-        }
-        QRectF r = rects.at(idx);
-        const bool pillAudio = (idx < targets.size() && targets.at(idx).second)
-            ? m_audioTracker.isWindowPlaying(targets.at(idx).second->pid(), targets.at(idx).second->caption(), targets.at(idx).second->windowClass())
+    const qreal animElapsedSec = currentAnimationTimeSec();
+    const bool audioVisActive = (m_audioVisualizerEnabled && m_audioVisualizerHudPulse);
+    const OutlineAudioVisualizer::AudioVisualizerData audioDataSnap = audioVisActive
+        ? OutlineAudioVisualizer::AudioVisualizerManager::instance().data()
+        : OutlineAudioVisualizer::AudioVisualizerData{};
+    const bool pulseCard = hudCfg.activeTheme.resolveBool(QStringLiteral("$audioPulseBadge"), hudCfg.activeTheme.hudCard.audioPulseBadge);
+    const double pulseIntensity = hudCfg.activeTheme.resolveDouble(QStringLiteral("$audioPulseIntensity"), hudCfg.activeTheme.hudCard.audioPulseIntensity);
+    const double pulseSpeed = hudCfg.activeTheme.resolveDouble(QStringLiteral("$audioPulseSpeed"), hudCfg.activeTheme.hudCard.audioPulseSpeed);
+
+    QList<QRectF> finalCardRects;
+    finalCardRects.resize(rects.size());
+    m_hudTargetPillRects.clear();
+    m_hudTargetPillRects.reserve(targets.size());
+
+    for (int i = 0; i < rects.size(); ++i) {
+        QRectF r = animatedBaseRects.at(i);
+        EffectWindow *winPtr = (i < targets.size()) ? targets.at(i).second : nullptr;
+        const bool pillAudio = (winPtr && pulseCard && pulseIntensity > 0.001)
+            ? m_audioTracker.isWindowPlaying(winPtr->pid(), winPtr->caption(), winPtr->windowClass())
             : false;
-        const bool pulseCard = hudCfg.activeTheme.resolveBool(QStringLiteral("$audioPulseBadge"), hudCfg.activeTheme.hudCard.audioPulseBadge);
-        const double pulseIntensity = hudCfg.activeTheme.resolveDouble(QStringLiteral("$audioPulseIntensity"), hudCfg.activeTheme.hudCard.audioPulseIntensity);
-        const double pulseSpeed = hudCfg.activeTheme.resolveDouble(QStringLiteral("$audioPulseSpeed"), hudCfg.activeTheme.hudCard.audioPulseSpeed);
-        if (pillAudio && pulseCard && pulseIntensity > 0.001) {
+        if (pillAudio) {
             qreal pulse = 1.0;
-            if (m_audioVisualizerEnabled && m_audioVisualizerHudPulse) {
-                const auto audioData = OutlineAudioVisualizer::AudioVisualizerManager::instance().data();
-                pulse = 1.0 + (0.10 * pulseIntensity) * (audioData.beatPulse * 0.8 + audioData.rms * 0.4);
+            if (audioVisActive) {
+                pulse = 1.0 + (0.10 * pulseIntensity) * (audioDataSnap.beatPulse * 0.8 + audioDataSnap.rms * 0.4);
             } else {
-                const qint64 elapsedMs = m_animationClock.isValid() ? m_animationClock.elapsed() : 0;
-                const qreal elapsedSec = elapsedMs / 1000.0;
-                pulse = 1.0 + (0.05 * pulseIntensity) * std::sin(elapsedSec * 8.0 * pulseSpeed);
+                pulse = 1.0 + (0.05 * pulseIntensity) * std::sin(animElapsedSec * 8.0 * pulseSpeed);
             }
             const QPointF center = r.center();
             const qreal pw = r.width() * pulse;
             const qreal ph = r.height() * pulse;
             r = QRectF(center.x() - pw / 2.0, center.y() - ph / 2.0, pw, ph);
         }
-        const qreal s = computeCardScale(idx);
+        const qreal s = computeCardScale(i);
         if (qAbs(s - 1.0) > 0.001) {
             const QPointF center = r.center();
             const qreal sw = r.width() * s;
             const qreal sh = r.height() * s;
             r = QRectF(center.x() - sw / 2.0, center.y() - sh / 2.0, sw, sh);
         }
-        return r;
-    };
-
-    m_hudTargetPillRects.clear();
-    for (int i = 0; i < targets.size() && i < rects.size(); ++i) {
-        if (targets.at(i).second) {
-            m_hudTargetPillRects.append({computeCardRect(i), targets.at(i).second});
+        finalCardRects[i] = r;
+        if (winPtr) {
+            m_hudTargetPillRects.append({r, winPtr});
         }
     }
     m_hudCurrentActiveDockIndex = activeDockIndex;
@@ -2564,16 +2713,38 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
                 if (frameRect.top() < screenRect.top() + 4.0) frameRect.setTop(screenRect.top() + 4.0);
                 if (frameRect.bottom() > screenRect.bottom() - 4.0) frameRect.setBottom(screenRect.bottom() - 4.0);
 
-                const QImage frameImg = OutlineBadge::renderGroupContainerFrame(
-                    frameRect.size(), isFirstSegment ? gKey : QChar(), groupColor,
-                    isFirstSegment ? groupTitle : QString(), count, scale,
-                    hudCfg.hudGroupCornerRadius, hudCfg.hudGroupBorderWidth,
-                    hudCfg.hudGroupFontSize, tabAtBottom);
-                auto uploaded = GLTexture::upload(frameImg);
-                if (uploaded) {
-                    uploaded->setFilter(GL_LINEAR);
-                    uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
-                    groupFrames.append({std::shared_ptr<GLTexture>(uploaded.release()), frameRect});
+                const QChar dispKey = isFirstSegment ? gKey : QChar();
+                const QString dispTitle = isFirstSegment ? groupTitle : QString();
+                quint64 gfKey = 0x8a4d2c1e9b703123ULL;
+                mixHash64(gfKey, static_cast<quint64>(qRound(frameRect.width() * 10.0)));
+                mixHash64(gfKey, static_cast<quint64>(qRound(frameRect.height() * 10.0)));
+                mixHash64(gfKey, static_cast<quint64>(dispKey.unicode()));
+                mixHash64(gfKey, static_cast<quint64>(groupColor.rgba()));
+                mixHash64(gfKey, static_cast<quint64>(qHash(dispTitle)));
+                mixHash64(gfKey, static_cast<quint64>(count));
+                mixHash64(gfKey, static_cast<quint64>(qRound(scale * 100.0)));
+                mixHash64(gfKey, static_cast<quint64>(hudCfg.hudGroupCornerRadius) | (static_cast<quint64>(hudCfg.hudGroupFontSize) << 12) | (tabAtBottom ? (1ULL << 24) : 0ULL));
+                mixHash64(gfKey, static_cast<quint64>(qRound(hudCfg.hudGroupBorderWidth * 10.0)));
+
+                std::shared_ptr<GLTexture> gfTex = m_hudGroupFrameTextureCache.value(gfKey);
+                if (!gfTex || gfTex->isNull()) {
+                    const QImage frameImg = OutlineBadge::renderGroupContainerFrame(
+                        frameRect.size(), dispKey, groupColor, dispTitle, count, scale,
+                        hudCfg.hudGroupCornerRadius, hudCfg.hudGroupBorderWidth,
+                        hudCfg.hudGroupFontSize, tabAtBottom);
+                    auto uploaded = GLTexture::upload(frameImg);
+                    if (uploaded) {
+                        uploaded->setFilter(GL_LINEAR);
+                        uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+                        gfTex = std::shared_ptr<GLTexture>(uploaded.release());
+                        if (m_hudGroupFrameTextureCache.size() >= 32) {
+                            m_hudGroupFrameTextureCache.clear();
+                        }
+                        m_hudGroupFrameTextureCache.insert(gfKey, gfTex);
+                    }
+                }
+                if (gfTex && !gfTex->isNull()) {
+                    groupFrames.append({gfTex, frameRect});
                 }
                 isFirstSegment = false;
             }
@@ -2600,13 +2771,11 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
 
     float groupAlpha = 1.0f;
     if (hudCfg.hudGroupShaderEnabled) {
-        const qint64 elapsedMs = m_animationClock.isValid() ? m_animationClock.elapsed() : 0;
-        const qreal elapsedSec = elapsedMs / 1000.0;
         if (m_breatheEnabled) {
-            groupAlpha *= float(computeBreatheFactor(elapsedSec));
+            groupAlpha *= float(computeBreatheFactor(animElapsedSec));
         }
         if (m_neonFlickerEnabled) {
-            groupAlpha *= float(computeNeonFactor(elapsedSec));
+            groupAlpha *= float(computeNeonFactor(animElapsedSec));
         }
     }
 
@@ -2643,7 +2812,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
                 ? m_audioTracker.isWindowPlaying(targets.at(i).second->pid(), targets.at(i).second->caption(), targets.at(i).second->windowClass())
                 : false;
             if (pillAudio) {
-                renderHudPillAudioShader(renderTarget, viewport, computeCardRect(i), scale, hudCfg, false /* isOutlinePass = glow */);
+                renderHudPillAudioShader(renderTarget, viewport, finalCardRects.at(i), scale, hudCfg, false /* isOutlinePass = glow */);
             }
         }
     }
@@ -2658,20 +2827,41 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         if (alpha <= 0.005f || idx < 0 || idx >= pills.size()) {
             return;
         }
-        const QRectF cardRect = computeCardRect(idx);
+        const QRectF baseRect = rects.at(idx);
+        const QRectF cardRect = finalCardRects.at(idx);
         const qreal shadowPad = 24.0;
-        const QImage shadowImg = OutlineBadge::renderHudElevationShadow(cardRect.size(), scale, hudCfg.cornerRadius, shadowPad);
-        auto shadowTex = GLTexture::upload(shadowImg);
-        if (!shadowTex) {
-            return;
-        }
-        shadowTex->setFilter(GL_LINEAR);
-        shadowTex->setWrapMode(GL_CLAMP_TO_EDGE);
 
-        const float x0 = (cardRect.left() - shadowPad) * scale;
-        const float y0 = (cardRect.top() - shadowPad) * scale;
-        const float x1 = (cardRect.right() + shadowPad) * scale;
-        const float y1 = (cardRect.bottom() + shadowPad) * scale;
+        quint64 shKey = 0x3b2a19087f6e5d4cULL;
+        mixHash64(shKey, static_cast<quint64>(qRound(baseRect.width() * 10.0)));
+        mixHash64(shKey, static_cast<quint64>(qRound(baseRect.height() * 10.0)));
+        mixHash64(shKey, static_cast<quint64>(qRound(scale * 100.0)));
+        mixHash64(shKey, static_cast<quint64>(hudCfg.cornerRadius));
+
+        std::shared_ptr<GLTexture> shadowTex = m_hudShadowTextureCache.value(shKey);
+        if (!shadowTex || shadowTex->isNull()) {
+            const QImage shadowImg = OutlineBadge::renderHudElevationShadow(baseRect.size(), scale, hudCfg.cornerRadius, shadowPad);
+            auto uploaded = GLTexture::upload(shadowImg);
+            if (!uploaded) {
+                return;
+            }
+            uploaded->setFilter(GL_LINEAR);
+            uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+            shadowTex = std::shared_ptr<GLTexture>(uploaded.release());
+            if (m_hudShadowTextureCache.size() >= 32) {
+                m_hudShadowTextureCache.clear();
+            }
+            m_hudShadowTextureCache.insert(shKey, shadowTex);
+        }
+
+        const qreal scaleRatioX = (baseRect.width() > 1.0) ? (cardRect.width() / baseRect.width()) : 1.0;
+        const qreal scaleRatioY = (baseRect.height() > 1.0) ? (cardRect.height() / baseRect.height()) : 1.0;
+        const qreal padX = shadowPad * scaleRatioX;
+        const qreal padY = shadowPad * scaleRatioY;
+
+        const float x0 = (cardRect.left() - padX) * scale;
+        const float y0 = (cardRect.top() - padY) * scale;
+        const float x1 = (cardRect.right() + padX) * scale;
+        const float y1 = (cardRect.bottom() + padY) * scale;
 
         const std::array<GLVertex2D, 6> verts = {{
             {QVector2D(x0, y0), QVector2D(0.0f, 0.0f)},
@@ -2697,7 +2887,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
             return;
         }
         const PillItem &item = pills.at(idx);
-        const QRectF rect = computeCardRect(idx);
+        const QRectF &rect = finalCardRects.at(idx);
 
         const float x0 = rect.left() * scale;
         const float y0 = rect.top() * scale;
@@ -2749,7 +2939,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
                 ? m_audioTracker.isWindowPlaying(targets.at(i).second->pid(), targets.at(i).second->caption(), targets.at(i).second->windowClass())
                 : false;
             if (pillAudio) {
-                renderHudPillAudioShader(renderTarget, viewport, computeCardRect(i), scale, hudCfg, true /* isOutlinePass = outline */);
+                renderHudPillAudioShader(renderTarget, viewport, finalCardRects.at(i), scale, hudCfg, true /* isOutlinePass = outline */);
             }
         }
     }
@@ -2757,13 +2947,27 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
     // 3. Render HUD divider lines between groups
     for (const QRectF &dRect : dividerRects) {
         const bool isVert = (dRect.height() >= dRect.width());
-        const QImage divImg = OutlineBadge::renderHudDividerLine(dRect.size(), scale, isVert);
-        auto divTex = GLTexture::upload(divImg);
-        if (!divTex) {
-            continue;
+        quint64 divKey = 0x71e493c28a510b77ULL;
+        mixHash64(divKey, static_cast<quint64>(qRound(dRect.width() * 10.0)));
+        mixHash64(divKey, static_cast<quint64>(qRound(dRect.height() * 10.0)));
+        mixHash64(divKey, static_cast<quint64>(qRound(scale * 100.0)));
+        mixHash64(divKey, isVert ? 1ULL : 0ULL);
+
+        std::shared_ptr<GLTexture> divTex = m_hudDividerTextureCache.value(divKey);
+        if (!divTex || divTex->isNull()) {
+            const QImage divImg = OutlineBadge::renderHudDividerLine(dRect.size(), scale, isVert);
+            auto uploaded = GLTexture::upload(divImg);
+            if (!uploaded) {
+                continue;
+            }
+            uploaded->setFilter(GL_LINEAR);
+            uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+            divTex = std::shared_ptr<GLTexture>(uploaded.release());
+            if (m_hudDividerTextureCache.size() >= 16) {
+                m_hudDividerTextureCache.clear();
+            }
+            m_hudDividerTextureCache.insert(divKey, divTex);
         }
-        divTex->setFilter(GL_LINEAR);
-        divTex->setWrapMode(GL_CLAMP_TO_EDGE);
 
         const float x0 = dRect.left() * scale;
         const float y0 = dRect.top() * scale;
@@ -2789,23 +2993,37 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
     }
 
     // 4. Render active HUD marker line with smooth transition animation
+    const QColor markerColor = hudCfg.activeTheme.resolveColor(
+        hudCfg.activeTheme.hudCard.borderActive,
+        hudCfg.activeTheme.resolveColor(QStringLiteral("$borderColor"), QColor(0, 195, 255)));
 
     auto drawMarker = [&](const QRectF &mRect, float alpha) {
         if (!mRect.isValid() || mRect.isEmpty() || alpha <= 0.005f) {
             return;
         }
         const bool isVert = (mRect.height() >= mRect.width());
-        const QColor markerColor = hudCfg.activeTheme.resolveColor(
-            hudCfg.activeTheme.hudCard.borderActive,
-            hudCfg.activeTheme.resolveColor(QStringLiteral("$borderColor"), QColor(0, 195, 255)));
+        quint64 mkKey = 0x2f81b3d49c6e0a55ULL;
+        mixHash64(mkKey, static_cast<quint64>(qRound(mRect.width() * 10.0)));
+        mixHash64(mkKey, static_cast<quint64>(qRound(mRect.height() * 10.0)));
+        mixHash64(mkKey, static_cast<quint64>(qRound(scale * 100.0)));
+        mixHash64(mkKey, static_cast<quint64>(markerColor.rgba()));
+        mixHash64(mkKey, isVert ? 1ULL : 0ULL);
 
-        const QImage markerImg = OutlineBadge::renderHudActiveMarkerLine(mRect.size(), scale, markerColor, isVert);
-        auto markerTex = GLTexture::upload(markerImg);
-        if (!markerTex) {
-            return;
+        std::shared_ptr<GLTexture> markerTex = m_hudMarkerTextureCache.value(mkKey);
+        if (!markerTex || markerTex->isNull()) {
+            const QImage markerImg = OutlineBadge::renderHudActiveMarkerLine(mRect.size(), scale, markerColor, isVert);
+            auto uploaded = GLTexture::upload(markerImg);
+            if (!uploaded) {
+                return;
+            }
+            uploaded->setFilter(GL_LINEAR);
+            uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+            markerTex = std::shared_ptr<GLTexture>(uploaded.release());
+            if (m_hudMarkerTextureCache.size() >= 32) {
+                m_hudMarkerTextureCache.clear();
+            }
+            m_hudMarkerTextureCache.insert(mkKey, markerTex);
         }
-        markerTex->setFilter(GL_LINEAR);
-        markerTex->setWrapMode(GL_CLAMP_TO_EDGE);
 
         const float x0 = mRect.left() * scale;
         const float y0 = mRect.top() * scale;
@@ -2871,8 +3089,8 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
     }
 
     QRectF allPillsBounds;
-    for (int i = 0; i < rects.size(); ++i) {
-        const QRectF cRect = computeCardRect(i);
+    for (int i = 0; i < finalCardRects.size(); ++i) {
+        const QRectF &cRect = finalCardRects.at(i);
         allPillsBounds = allPillsBounds.isEmpty() ? cRect : allPillsBounds.united(cRect);
         if (i == activePillIdx) {
             allPillsBounds = allPillsBounds.united(cRect.adjusted(-24.0, -24.0, 24.0, 24.0));
@@ -3115,6 +3333,10 @@ QRectF ActiveWindowOutlineEffect::renderHudHintBar(const RenderTarget &renderTar
 
 QSizeF ActiveWindowOutlineEffect::ensureHudHeaderTexture(qreal scale) const
 {
+    if (m_paintFrameId != 0 && m_headerFrameId == m_paintFrameId && m_hudHeaderTexture && m_hudHeaderCacheKey != -1) {
+        return m_cachedHeaderSize;
+    }
+
     const auto &theme = m_badgePreviewActive ? m_previewBadgeConfig.activeTheme : m_badgeConfig.activeTheme;
 
     QString subLeapTitle;
@@ -3318,7 +3540,9 @@ QSizeF ActiveWindowOutlineEffect::ensureHudHeaderTexture(qreal scale) const
         return QSizeF(0, 0);
     }
 
-    return QSizeF(m_hudHeaderTexture->width() / scale, m_hudHeaderTexture->height() / scale);
+    m_headerFrameId = m_paintFrameId;
+    m_cachedHeaderSize = QSizeF(m_hudHeaderTexture->width() / scale, m_hudHeaderTexture->height() / scale);
+    return m_cachedHeaderSize;
 }
 
 QRectF ActiveWindowOutlineEffect::computeHudHeaderRect(const RenderViewport &viewport,
@@ -3465,8 +3689,9 @@ void ActiveWindowOutlineEffect::renderKeyboardArrowsOverlay(const RenderTarget &
     const qreal scale = viewport.scale();
     const QRectF screenRect = viewport.renderRect();
 
+    const auto &stableRects = !m_hudStablePillRects.isEmpty() ? m_hudStablePillRects : m_hudTargetPillRects;
     QRectF hudBounds;
-    for (const auto &pair : m_hudTargetPillRects) {
+    for (const auto &pair : stableRects) {
         if (pair.first.isValid()) {
             hudBounds = hudBounds.isEmpty() ? pair.first : hudBounds.united(pair.first);
         }
@@ -3556,7 +3781,7 @@ void ActiveWindowOutlineEffect::renderKeyboardArrowsOverlay(const RenderTarget &
         item.zOrder = stacking.indexOf(w);
         item.isOccluded = isWindowObscured(w);
 
-        for (const auto &pair : m_hudTargetPillRects) {
+        for (const auto &pair : stableRects) {
             if (pair.second == w && pair.first.isValid()) {
                 item.hudCardRect = pair.first;
                 break;
@@ -3577,14 +3802,57 @@ void ActiveWindowOutlineEffect::renderKeyboardArrowsOverlay(const RenderTarget &
     const QChar invalidKey = (m_invalidJumpKeyTimer.isValid() && m_invalidJumpKeyTimer.elapsed() < 900)
         ? m_invalidJumpKey
         : QChar();
-    const QImage img = LeapKKeyboardOverlay::renderOverlayImage(m_keyboardOverlayLayout, assignedMap, screenRect, scale, cfg, invalidKey);
 
-    auto uploaded = GLTexture::upload(img);
-    if (!uploaded) {
-        return;
+    quint64 overlayKey = 0x6c6561706b6f766cULL;
+    overlayKey = hashRect64(overlayKey, screenRect);
+    overlayKey = hashRect64(overlayKey, m_keyboardOverlayLayout.panelRect);
+    mixHash64(overlayKey, static_cast<quint64>(qRound(scale * 100.0)));
+    mixHash64(overlayKey, static_cast<quint64>(invalidKey.unicode()));
+    mixHash64(overlayKey, (cfg.extendToHud ? 1ULL : 0ULL)
+        | (cfg.targetLabelVisible ? 2ULL : 0ULL)
+        | (cfg.laserGlow ? 4ULL : 0ULL)
+        | (cfg.fixedLetterColors ? 8ULL : 0ULL)
+        | (cfg.limitByWindowCount ? 16ULL : 0ULL)
+        | (static_cast<quint64>(cfg.maxWindows) << 8)
+        | (static_cast<quint64>(cfg.keySize) << 16)
+        | (static_cast<quint64>(cfg.keyFontSize) << 24)
+        | (static_cast<quint64>(cfg.badgeRadius) << 32)
+        | (static_cast<quint64>(cfg.badgeFontSize) << 40)
+        | (static_cast<quint64>(cfg.targetLabelFontSize) << 48));
+    mixHash64(overlayKey, static_cast<quint64>(qRound(cfg.lineWidth * 100.0)));
+    mixHash64(overlayKey, static_cast<quint64>(qRound(cfg.laserGlowIntensity * 100.0)));
+    mixHash64(overlayKey, static_cast<quint64>(qHash(cfg.laserDashStyle)));
+    mixHash64(overlayKey, static_cast<quint64>(qHash(cfg.fontFamily)));
+    mixHash64(overlayKey, static_cast<quint64>(qHash(cfg.targetBadgeShape)));
+    mixHash64(overlayKey, static_cast<quint64>(qHash(theme.id)));
+    mixHash64(overlayKey, static_cast<quint64>(qHash((m_badgePreviewActive ? m_previewBadgeConfig : m_badgeConfig).activeThemeParamsJson)));
+    mixHash64(overlayKey, static_cast<quint64>(cfg.targetLabelBg.rgba()));
+    mixHash64(overlayKey, static_cast<quint64>(cfg.targetLabelTextColor.rgba()));
+    for (auto it = assignedMap.constBegin(); it != assignedMap.constEnd(); ++it) {
+        const auto &item = it.value();
+        mixHash64(overlayKey, static_cast<quint64>(it.key().unicode()));
+        overlayKey = hashRect64(overlayKey, item.geometry);
+        overlayKey = hashRect64(overlayKey, item.hudCardRect);
+        mixHash64(overlayKey, (item.isVisibleOnScreen ? 1ULL : 0ULL)
+            | (item.isCurrentFocused ? 2ULL : 0ULL)
+            | (item.isOccluded ? 4ULL : 0ULL)
+            | (static_cast<quint64>(item.zOrder + 100) << 4));
+        mixHash64(overlayKey, static_cast<quint64>(item.customColor.rgba()));
+        mixHash64(overlayKey, static_cast<quint64>(qHash(item.title)));
+        mixHash64(overlayKey, static_cast<quint64>(qHash(item.customLabel)));
     }
-    uploaded->setFilter(GL_LINEAR);
-    uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+
+    if (!m_keyboardOverlayTexture || m_keyboardOverlayTexture->isNull() || m_keyboardOverlayCacheKey != overlayKey) {
+        const QImage img = LeapKKeyboardOverlay::renderOverlayImage(m_keyboardOverlayLayout, assignedMap, screenRect, scale, cfg, invalidKey);
+        auto uploaded = GLTexture::upload(img);
+        if (!uploaded) {
+            return;
+        }
+        uploaded->setFilter(GL_LINEAR);
+        uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+        m_keyboardOverlayTexture = std::shared_ptr<GLTexture>(uploaded.release());
+        m_keyboardOverlayCacheKey = overlayKey;
+    }
 
     const float x0 = screenRect.left() * scale;
     const float y0 = screenRect.top() * scale;
@@ -3619,13 +3887,13 @@ void ActiveWindowOutlineEffect::renderKeyboardArrowsOverlay(const RenderTarget &
     ShaderBinder binder(ShaderTrait::MapTexture | ShaderTrait::Modulate | ShaderTrait::TransformColorspace);
     GLShader *shader = binder.shader();
     shader->setUniform(GLShader::Mat4Uniform::ModelViewProjectionMatrix, viewport.projectionMatrix());
-    shader->setUniform(GLShader::Mat4Uniform::TextureMatrix, uploaded->matrix(NormalizedCoordinates));
+    shader->setUniform(GLShader::Mat4Uniform::TextureMatrix, m_keyboardOverlayTexture->matrix(NormalizedCoordinates));
     shader->setColorspaceUniforms(ColorDescription::sRGB, renderTarget.colorDescription(), RenderingIntent::Perceptual);
     shader->setUniform(GLShader::Vec4Uniform::ModulationConstant, QVector4D(1.0f, 1.0f, 1.0f, 1.0f));
 
-    uploaded->bind();
+    m_keyboardOverlayTexture->bind();
     vbo->render(GL_TRIANGLES);
-    uploaded->unbind();
+    m_keyboardOverlayTexture->unbind();
 
     if (scissorWasEnabled) {
         glEnable(GL_SCISSOR_TEST);

@@ -351,6 +351,7 @@ protected:
         attr.prebuf = static_cast<uint32_t>(-1);
         attr.minreq = static_cast<uint32_t>(-1);
         attr.fragsize = sizeof(buffer); // 1024 bytes = 512 samples at 48kHz = ~10.6ms
+        m_clock.start();
 
         while (m_running) {
             {

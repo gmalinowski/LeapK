@@ -2081,6 +2081,20 @@ void ActiveWindowOutlineEffect::renderTilingPresetPills(const RenderTarget &rend
         const auto &preset = presets.at(i);
         const bool isActive = m_tilingActive && (m_activeTilingPreset.id == preset.id);
 
+        const quint64 presetKey = static_cast<quint64>(qHash(preset.id))
+            ^ (static_cast<quint64>(qHash(preset.name)) << 11)
+            ^ (static_cast<quint64>(preset.triggerKey.unicode()) << 23)
+            ^ (static_cast<quint64>(preset.tileSlots.size()) << 39)
+            ^ (static_cast<quint64>(qRound(scale * 100.0)) << 45)
+            ^ (static_cast<quint64>(qHash(cfg.activeThemeId)) << 53)
+            ^ (isActive ? 0x100000000ULL : 0ULL);
+
+        auto cachedIt = m_tilingPresetTextureCache.constFind(presetKey);
+        if (cachedIt != m_tilingPresetTextureCache.constEnd() && cachedIt.value().first && !cachedIt.value().first->isNull()) {
+            pills.append({cachedIt.value().first, cachedIt.value().second.width(), cachedIt.value().second.height()});
+            continue;
+        }
+
         const QImage img = OutlineBadge::renderTilingPresetPill(cfg, preset, scale, isActive, false);
         auto uploaded = GLTexture::upload(img);
         if (!uploaded) {
@@ -2091,7 +2105,12 @@ void ActiveWindowOutlineEffect::renderTilingPresetPills(const RenderTarget &rend
 
         const qreal w = img.width() / scale;
         const qreal h = img.height() / scale;
-        pills.append({std::shared_ptr<GLTexture>(uploaded.release()), w, h});
+        auto texPtr = std::shared_ptr<GLTexture>(uploaded.release());
+        if (m_tilingPresetTextureCache.size() >= 64) {
+            m_tilingPresetTextureCache.clear();
+        }
+        m_tilingPresetTextureCache.insert(presetKey, {texPtr, QSizeF(w, h)});
+        pills.append({texPtr, w, h});
     }
 
     if (pills.isEmpty()) {

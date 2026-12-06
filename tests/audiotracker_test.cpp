@@ -404,6 +404,43 @@ static void testAudioDspAndVisualizer()
     assert(data.spectrumBars[11] > data.spectrumBars[0]);
 }
 
+static void testAudioTrackerSnapshotAndCache()
+{
+    OutlineAudio::AudioTracker tracker;
+
+    OutlineAudio::AudioTracker::Snapshot snap;
+    snap.knownWindows = {
+        OutlineAudio::WindowInfo(4242, QStringLiteral("Lo-Fi Beats — Mozilla Firefox"), QStringLiteral("firefox")),
+        OutlineAudio::WindowInfo(4243, QStringLiteral("Terminal"), QStringLiteral("konsole"))
+    };
+    snap.activeStreams = {
+        {4242, QStringLiteral("Lo-Fi Beats"), QStringLiteral("Firefox"), QStringLiteral("firefox"), QString()}
+    };
+    snap.playingPids.insert(4242);
+    for (const auto &kw : snap.knownWindows) {
+        const bool playing = OutlineAudio::AudioTracker::evaluateWindowPlaying(
+            kw.pid, kw.caption, kw.windowClass, snap.activeStreams, snap.knownWindows);
+        snap.playingCache.insert(
+            OutlineAudio::AudioTracker::makeWindowLookupKey(kw.pid, kw.caption, kw.windowClass), playing);
+    }
+
+    tracker.applySnapshot(snap);
+    assert(tracker.hasAnyAudio() == true);
+    assert(tracker.isWindowPlaying(4242, QStringLiteral("Lo-Fi Beats — Mozilla Firefox"), QStringLiteral("firefox")) == true);
+    assert(tracker.isWindowPlaying(4243, QStringLiteral("Terminal"), QStringLiteral("konsole")) == false);
+
+    // Cache updates cleanly when a subsequent silent snapshot is applied.
+    OutlineAudio::AudioTracker::Snapshot silentSnap;
+    silentSnap.knownWindows = snap.knownWindows;
+    for (const auto &kw : silentSnap.knownWindows) {
+        silentSnap.playingCache.insert(
+            OutlineAudio::AudioTracker::makeWindowLookupKey(kw.pid, kw.caption, kw.windowClass), false);
+    }
+    tracker.applySnapshot(silentSnap);
+    assert(tracker.hasAnyAudio() == false);
+    assert(tracker.isWindowPlaying(4242, QStringLiteral("Lo-Fi Beats — Mozilla Firefox"), QStringLiteral("firefox")) == false);
+}
+
 int main(int argc, char *argv[])
 {
     Q_UNUSED(argc);
@@ -420,6 +457,7 @@ int main(int argc, char *argv[])
     testAppNamesOrIdsMatching();
     testFlatpakAndCgroupMatching();
     testAudioDspAndVisualizer();
+    testAudioTrackerSnapshotAndCache();
 
     std::cout << "All audiotracker tests passed successfully." << std::endl;
     return 0;

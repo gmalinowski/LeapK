@@ -1231,11 +1231,7 @@ void ActiveWindowOutlineEffect::slotCycleBadge(int delta)
         : m_activeWindow;
     if (target != prevWindow) {
         m_hudPrevActiveWindow = prevWindow;
-        m_hudPrevMarkerRect = m_hudLastDrawnMarkerRect.isValid() ? m_hudLastDrawnMarkerRect : m_hudCurrentMarkerRect;
-        m_hudPrevActiveDockIndex = m_hudCurrentActiveDockIndex;
-        m_hudSelectAnimTimer.restart();
-        m_hudSelectAnimActive = true;
-        updateAnimationTimer();
+        beginHudSelectionAnimation();
     }
 
     m_hudCandidateWindow = target;
@@ -1453,10 +1449,15 @@ void ActiveWindowOutlineEffect::cancelJumpMode(int keyToRelease)
     m_hudTabLocalRects.clear();
     m_hudTabScreenRects.clear();
     m_hudTargetPillRects.clear();
+    m_hudStablePillRects.clear();
     m_hudOnscreenBadgeRects.clear();
     m_hudOriginWindow.clear();
     m_hudSelectAnimActive = false;
+    m_postPaintNeedsFinalAnimFrame = false;
+    m_hudLastDrawnBaseRects.clear();
+    m_hudPrevCardBaseRects.clear();
     m_hudPrevActiveWindow.clear();
+    clearHudRenderCaches();
     m_hudPrevMarkerRect = QRectF();
     m_hudCurrentMarkerRect = QRectF();
     m_hudLastDrawnMarkerRect = QRectF();

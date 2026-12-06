@@ -550,33 +550,37 @@ void ActiveWindowOutlineEffect::renderOutline(const RenderTarget &renderTarget,
         if (glowShaderPtr && glowShaderPtr->isValid()) {
 #endif
             const qreal reach = m_glowRadius;
-            const QRectF farOuter = cache.outerRect.adjusted(-reach, -reach, reach, reach);
-            const QRectF farInner = cache.innerRect.adjusted(reach, reach, -reach, -reach);
-            QList<QVector2D> glowVertices;
-            if (farInner.width() > 0 && farInner.height() > 0) {
-                generateRoundedRectStrip(farOuter, cache.outerRadius + reach,
-                                         farInner, qMax<qreal>(0.0, cache.innerRadius - reach),
-                                         1.0, glowVertices);
-            } else {
-                const float x0 = farOuter.left();
-                const float y0 = farOuter.top();
-                const float x1 = farOuter.right();
-                const float y1 = farOuter.bottom();
-                glowVertices = {{x0, y0}, {x1, y0}, {x0, y1},
-                                {x1, y0}, {x1, y1}, {x0, y1}};
+            OutlineCache &mutableCache = const_cast<OutlineCache &>(cache);
+            if (mutableCache.cachedGlowRadius != reach || mutableCache.glowVertices.isEmpty()) {
+                mutableCache.glowVertices.clear();
+                const QRectF farOuter = cache.outerRect.adjusted(-reach, -reach, reach, reach);
+                const QRectF farInner = cache.innerRect.adjusted(reach, reach, -reach, -reach);
+                if (farInner.width() > 0 && farInner.height() > 0) {
+                    generateRoundedRectStrip(farOuter, cache.outerRadius + reach,
+                                             farInner, qMax<qreal>(0.0, cache.innerRadius - reach),
+                                             1.0, mutableCache.glowVertices);
+                } else {
+                    const float x0 = farOuter.left();
+                    const float y0 = farOuter.top();
+                    const float x1 = farOuter.right();
+                    const float y1 = farOuter.bottom();
+                    mutableCache.glowVertices = {{x0, y0}, {x1, y0}, {x0, y1},
+                                                 {x1, y0}, {x1, y1}, {x0, y1}};
+                }
+                mutableCache.cachedGlowRadius = reach;
             }
 
-            QList<QVector2D> scaledVerts;
-            scaledVerts.reserve(glowVertices.size());
-            for (const QVector2D &vertex : std::as_const(glowVertices)) {
-                scaledVerts.append(vertex * scale);
-            }
+            const auto &glowVertices = mutableCache.glowVertices;
             auto vbo = GLVertexBuffer::streamingBuffer();
-            auto mapped = vbo->map<QVector2D>(scaledVerts.size());
+            auto mapped = vbo->map<QVector2D>(glowVertices.size());
             if (mapped) {
-                memcpy(mapped->data(), scaledVerts.data(), scaledVerts.size() * sizeof(QVector2D));
+                const float fScale = float(scale);
+                QVector2D *dst = mapped->data();
+                for (qsizetype vi = 0; vi < glowVertices.size(); ++vi) {
+                    dst[vi] = glowVertices.at(vi) * fScale;
+                }
                 vbo->unmap();
-                vbo->setVertexCount(scaledVerts.size());
+                vbo->setVertexCount(glowVertices.size());
                 vbo->setAttribLayout(std::span(&layout, 1), sizeof(QVector2D));
 
                 ShaderBinder glowBinder(glowShaderPtr.get());
@@ -597,7 +601,7 @@ void ActiveWindowOutlineEffect::renderOutline(const RenderTarget &renderTarget,
                 shader->setUniform("dashPeriod", float(effPeriod));
                 shader->setUniform("dashSmooth", isSmooth ? 1.0f : 0.0f);
 
-                const float elapsedSec = m_animationClock.isValid() ? float(m_animationClock.elapsed() / 1000.0) : 0.0f;
+                const float elapsedSec = float(currentAnimationTimeSec());
                 shader->setUniform("time", elapsedSec);
                 const bool applyGlitch = m_glitchEnabled && isFocus;
                 shader->setUniform("glitchActive", applyGlitch ? 1.0f : 0.0f);
@@ -732,7 +736,7 @@ void ActiveWindowOutlineEffect::renderOutline(const RenderTarget &renderTarget,
         activeShader->setUniform("glowRadius", float(m_glowRadius * scale));
 
         if (customOutline) {
-            const float elapsedSec = m_animationClock.isValid() ? float(m_animationClock.elapsed() / 1000.0) : 0.0f;
+            const float elapsedSec = float(currentAnimationTimeSec());
             activeShader->setUniform("time", elapsedSec);
             const auto audioData = OutlineAudioVisualizer::AudioVisualizerManager::instance().data();
             const float sens = float(m_audioVisualizerSensitivity);
@@ -797,19 +801,17 @@ void ActiveWindowOutlineEffect::renderOutline(const RenderTarget &renderTarget,
         }
 
         auto vbo = GLVertexBuffer::streamingBuffer();
-        QList<QVector2D> scaledVerts;
-        scaledVerts.reserve(layer.vertices.size());
-        for (const QVector2D &vertex : layer.vertices) {
-            scaledVerts.append(QVector2D(vertex.x() * scale, vertex.y() * scale));
-        }
-
-        auto mapped = vbo->map<QVector2D>(scaledVerts.size());
+        auto mapped = vbo->map<QVector2D>(layer.vertices.size());
         if (!mapped) {
             continue;
         }
-        memcpy(mapped->data(), scaledVerts.data(), scaledVerts.size() * sizeof(QVector2D));
+        const float fScale = float(scale);
+        QVector2D *dst = mapped->data();
+        for (qsizetype vi = 0; vi < layer.vertices.size(); ++vi) {
+            dst[vi] = layer.vertices.at(vi) * fScale;
+        }
         vbo->unmap();
-        vbo->setVertexCount(scaledVerts.size());
+        vbo->setVertexCount(layer.vertices.size());
         vbo->setAttribLayout(std::span(&layout, 1), sizeof(QVector2D));
 
         activeShader->setUniform(GLShader::ColorUniform::Color, layerColor);
@@ -988,15 +990,9 @@ void ActiveWindowOutlineEffect::renderHudPillAudioShader(const RenderTarget &ren
     QList<QVector2D> vertices;
     generateRoundedRectStrip(outerRect, cardRadius + reach,
                              innerRect, qMax<qreal>(0.0, cardRadius),
-                             1.0, vertices);
+                             scale, vertices);
     if (vertices.isEmpty()) {
         return;
-    }
-
-    QList<QVector2D> scaledVerts;
-    scaledVerts.reserve(vertices.size());
-    for (const QVector2D &v : std::as_const(vertices)) {
-        scaledVerts.append(v * scale);
     }
 
     static constexpr GLVertexAttrib layout{
@@ -1007,13 +1003,13 @@ void ActiveWindowOutlineEffect::renderHudPillAudioShader(const RenderTarget &ren
     };
 
     auto vbo = GLVertexBuffer::streamingBuffer();
-    auto mapped = vbo->map<QVector2D>(scaledVerts.size());
+    auto mapped = vbo->map<QVector2D>(vertices.size());
     if (!mapped) {
         return;
     }
-    memcpy(mapped->data(), scaledVerts.data(), scaledVerts.size() * sizeof(QVector2D));
+    memcpy(mapped->data(), vertices.data(), vertices.size() * sizeof(QVector2D));
     vbo->unmap();
-    vbo->setVertexCount(scaledVerts.size());
+    vbo->setVertexCount(vertices.size());
     vbo->setAttribLayout(std::span(&layout, 1), sizeof(QVector2D));
 
     ShaderBinder binder(activeShaderPtr.get());
@@ -1028,7 +1024,7 @@ void ActiveWindowOutlineEffect::renderHudPillAudioShader(const RenderTarget &ren
     sh->setUniform("glowRadius", float(reach * scale));
     sh->setUniform("fadeCorners", 0.0f);
     sh->setUniform("dashActive", 0.0f);
-    const float elapsedSec = m_animationClock.isValid() ? float(m_animationClock.elapsed() / 1000.0) : 0.0f;
+    const float elapsedSec = float(currentAnimationTimeSec());
     sh->setUniform("time", elapsedSec);
     sh->setUniform("glitchActive", 0.0f);
 

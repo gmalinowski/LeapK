@@ -11,7 +11,7 @@ namespace KWin
 
 bool ActiveWindowOutlineEffect::isAnimationActive() const
 {
-    if (!m_outlineEnabled) {
+    if (!m_outlineEnabled && !m_badgePreviewActive) {
         return false;
     }
     if (m_audioVisualizerEnabled && m_audioTracker.hasPlayingAudio()) {
@@ -23,24 +23,32 @@ bool ActiveWindowOutlineEffect::isAnimationActive() const
     if (m_delayedHideWindow && m_delayedHideState.isTransitionActive(m_visibilityConfig.fadeDuration)) {
         return true;
     }
+    if (m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0) {
+        return true;
+    }
+    if (m_postPaintNeedsFinalAnimFrame) {
+        return true;
+    }
+    if (m_jumpMode && m_invalidJumpKeyTimer.isValid() && m_invalidJumpKeyTimer.elapsed() < 1200) {
+        return true;
+    }
     const bool hasDelayed = (m_delayedHideWindow && !m_delayedHideWindow->isDeleted()
         && m_delayedHideWindow->isOnCurrentDesktop() && !m_delayedHideWindow->isMinimized()
         && !m_delayedHideWindow->isHiddenByShowDesktop() && m_delayedHideState.isEffectivelyVisible());
     const bool isAudioFrameActive = (m_audioShaderRuleEnabled || m_audioWindowFramePulseEnabled || m_audioWindowFrameColorSequenceEnabled || m_audioVisualizerEnabled) && m_audioTracker.hasPlayingAudio();
     if (m_visibilityState.isEffectivelyVisible() || hasDelayed || (isAudioFrameActive && (m_audioWindowFrameShaderMode == QLatin1String("always") || m_audioWindowFrameShaderMode == QLatin1String("inactive")))) {
-        return m_colorCycleEnabled || m_breatheEnabled
+        if (m_colorCycleEnabled || m_breatheEnabled
             || m_glitchEnabled || m_neonFlickerEnabled || m_flashEnabled
             || m_ambilightInTransition
             || (m_customShaderEnabled && !m_activeCustomShaderId.isEmpty())
-            || isAudioFrameActive;
+            || isAudioFrameActive) {
+            return true;
+        }
     }
     if (m_jumpMode && m_audioHudShaderEnabled && m_audioTracker.hasPlayingAudio()) {
         return true;
     }
     if (m_jumpMode && m_badgeHudGroupShaderEnabled && (m_breatheEnabled || m_neonFlickerEnabled || (m_customShaderEnabled && !m_activeCustomShaderId.isEmpty()))) {
-        return true;
-    }
-    if (m_jumpMode && m_hudSelectAnimActive && m_hudSelectAnimTimer.isValid() && m_hudSelectAnimTimer.elapsed() < 250) {
         return true;
     }
     const auto &theme = m_badgePreviewActive ? m_previewBadgeConfig.activeTheme : m_badgeConfig.activeTheme;
@@ -61,7 +69,20 @@ void ActiveWindowOutlineEffect::updateAnimationTimer()
         if (!m_animationClock.isValid()) {
             m_animationClock.start();
         }
-        if (!m_animationTimer->isActive()) {
+        // Kick the compositor once immediately so prePaintScreen -> paintScreen -> postPaintScreen
+        // takes over and drives every subsequent animation frame cleanly at display VSync.
+        if (effects) {
+            if (m_jumpMode || m_badgePreviewActive || m_tilingEditModeActive) {
+                effects->addRepaintFull();
+            } else {
+                repaintAllOutlines();
+                if (m_delayedHideWindow && !m_delayedHideWindow->isDeleted()) {
+                    effects->addRepaint(expandedGeometryFor(m_delayedHideWindow));
+                }
+            }
+        }
+        // Low-frequency watchdog ONLY in case compositor skips painting (e.g. offscreen / DPMS).
+        if (m_animationTimer && !m_animationTimer->isActive()) {
             m_visibilityState.lastTickSec = -1.0;
             m_animationTimer->start();
         }
@@ -74,7 +95,7 @@ void ActiveWindowOutlineEffect::updateAnimationTimer()
 
 void ActiveWindowOutlineEffect::slotAnimationTick()
 {
-    const float elapsedSec = m_animationClock.isValid() ? float(m_animationClock.elapsed() / 1000.0) : 0.0f;
+    const qreal elapsedSec = currentAnimationTimeSec();
     const bool opacityChanged = m_visibilityState.stepTransition(elapsedSec, m_visibilityConfig.fadeDuration);
 
     if (m_visibilityState.needsSelfHeal(hasVisibleBlockingPopup())) {
@@ -84,19 +105,25 @@ void ActiveWindowOutlineEffect::slotAnimationTick()
     const bool showPending = (m_windowShowTimer && m_windowShowTimer->isActive());
     const bool wantsOutline = m_visibilityState.isEffectivelyVisible()
         || m_visibilityState.isTransitionActive(m_visibilityConfig.fadeDuration);
-    if (!showPending && m_activeWindow && shouldOutlineWindow(m_activeWindow) && wantsOutline) {
-        effects->addRepaint(expandedGeometryFor(m_activeWindow));
-    } else if (opacityChanged && m_activeWindow) {
-        effects->addRepaint(expandedGeometryFor(m_activeWindow));
+    if (effects) {
+        if (!showPending && m_activeWindow && shouldOutlineWindow(m_activeWindow) && wantsOutline) {
+            effects->addRepaint(expandedGeometryFor(m_activeWindow));
+        } else if (opacityChanged && m_activeWindow) {
+            effects->addRepaint(expandedGeometryFor(m_activeWindow));
+        }
     }
 
     if (m_delayedHideWindow && !m_delayedHideWindow->isDeleted()
         && m_delayedHideWindow->isOnCurrentDesktop() && !m_delayedHideWindow->isMinimized()) {
         const bool delayedOpacityChanged = m_delayedHideState.stepTransition(elapsedSec, m_visibilityConfig.fadeDuration);
         if (m_delayedHideState.isEffectivelyVisible()) {
-            effects->addRepaint(expandedGeometryFor(m_delayedHideWindow));
+            if (effects) {
+                effects->addRepaint(expandedGeometryFor(m_delayedHideWindow));
+            }
         } else if (delayedOpacityChanged) {
-            effects->addRepaint(expandedGeometryFor(m_delayedHideWindow));
+            if (effects) {
+                effects->addRepaint(expandedGeometryFor(m_delayedHideWindow));
+            }
             m_suppressedWindows.remove(m_delayedHideWindow);
             m_lastGeometry.remove(m_delayedHideWindow);
             m_outlineCache.remove(m_delayedHideWindow);
@@ -105,31 +132,14 @@ void ActiveWindowOutlineEffect::slotAnimationTick()
         }
     }
 
-    const auto &theme = m_badgePreviewActive ? m_previewBadgeConfig.activeTheme : m_badgeConfig.activeTheme;
-    const bool badgePulse = theme.resolveBool(QStringLiteral("$audioPulseBadge"), theme.windowBadge.audioPulseBadge)
-        && theme.resolveDouble(QStringLiteral("$audioPulseIntensity"), theme.windowBadge.audioPulseIntensity) > 0.001;
-    const bool cardPulse = theme.resolveBool(QStringLiteral("$audioPulseBadge"), theme.hudCard.audioPulseBadge)
-        && theme.resolveDouble(QStringLiteral("$audioPulseIntensity"), theme.hudCard.audioPulseIntensity) > 0.001;
-    const bool audioPulsingEnabled = badgePulse || cardPulse;
-    if (audioPulsingEnabled && m_audioTracker.hasPlayingAudio() && (m_jumpMode || (m_outlineEnabled && m_badgeConfig.windowBadgesEnabled && m_badgeDisplayMode == 1))) {
-        effects->addRepaintFull();
-    }
-
-    const bool audioFrameAnim = (m_audioShaderRuleEnabled || m_audioWindowFramePulseEnabled || m_audioWindowFrameColorSequenceEnabled || m_audioVisualizerEnabled) && m_audioTracker.hasPlayingAudio();
-    if (audioFrameAnim && effects) {
-        effects->addRepaintFull();
-    }
-
-    if (m_jumpMode && m_hudSelectAnimActive) {
-        if (m_hudSelectAnimTimer.isValid() && m_hudSelectAnimTimer.elapsed() < 250) {
-            effects->addRepaintFull();
-        } else {
-            m_hudSelectAnimActive = false;
+    if (m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() >= 250.0) {
+        m_hudSelectAnimActive = false;
+        if (effects) {
             effects->addRepaintFull();
         }
     }
 
-    if (!isAnimationActive() && m_animationTimer->isActive()) {
+    if (!isAnimationActive() && m_animationTimer && m_animationTimer->isActive()) {
         m_animationTimer->stop();
     }
 }
@@ -140,7 +150,7 @@ void ActiveWindowOutlineEffect::parseColorList(const QString &str)
     m_currentColorIndex = 0;
     m_nextColorIndex = (m_colorStops.size() > 1) ? 1 : 0;
     m_isHoldingColor = true;
-    m_stateStartTime = m_animationClock.isValid() ? (m_animationClock.elapsed() / 1000.0) : 0.0;
+    m_stateStartTime = currentAnimationTimeSec();
 }
 
 QColor ActiveWindowOutlineEffect::currentCycleColor(qreal elapsedSec)
@@ -203,7 +213,7 @@ void ActiveWindowOutlineEffect::parseAudioColorList(const QString &str)
     m_audioCurrentColorIndex = 0;
     m_audioNextColorIndex = (m_audioColorStops.size() > 1) ? 1 : 0;
     m_audioIsHoldingColor = true;
-    m_audioStateStartTime = m_animationClock.isValid() ? (m_animationClock.elapsed() / 1000.0) : 0.0;
+    m_audioStateStartTime = currentAnimationTimeSec();
 }
 
 QColor ActiveWindowOutlineEffect::computeCurrentAudioColor(qreal elapsedSec) const
@@ -273,7 +283,7 @@ qreal ActiveWindowOutlineEffect::computeGlitchFactor(qreal elapsedSec) const
 QColor ActiveWindowOutlineEffect::resolveColor(qreal windowOpacity, EffectWindow *w) const
 {
     QColor color;
-    const qreal elapsedSec = m_animationClock.isValid() ? (m_animationClock.elapsed() / 1000.0) : 0.0;
+    const qreal elapsedSec = currentAnimationTimeSec();
     const bool isFocus = (w == m_activeWindow);
     const bool isRecentInHistory = (w != nullptr && m_recentWindows.contains(w) && !isFocus);
     const bool isMarked = (w != nullptr && m_markedWindows.contains(w));
@@ -638,7 +648,7 @@ bool ActiveWindowOutlineEffect::sampleAmbilightColor(const RenderTarget &renderT
 
 void ActiveWindowOutlineEffect::applyNewAmbilightColor(const QColor &newColor)
 {
-    const qreal elapsedSec = m_animationClock.isValid() ? (m_animationClock.elapsed() / 1000.0) : 0.0;
+    const qreal elapsedSec = currentAnimationTimeSec();
 
     if (!m_ambilightCurrentColor.isValid()) {
         m_ambilightCurrentColor = newColor;

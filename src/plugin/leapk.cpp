@@ -17,7 +17,7 @@ ActiveWindowOutlineEffect::ActiveWindowOutlineEffect()
 {
     m_lastDesktop = effects ? effects->currentDesktop() : nullptr;
     m_animationTimer = new QTimer(this);
-    m_animationTimer->setInterval(8);
+    m_animationTimer->setInterval(120);
     connect(m_animationTimer, &QTimer::timeout,
             this, &ActiveWindowOutlineEffect::slotAnimationTick);
     m_animationClock.start();
@@ -106,43 +106,7 @@ ActiveWindowOutlineEffect::ActiveWindowOutlineEffect()
     m_audioRefreshTimer = new QTimer(this);
     OutlineAudioVisualizer::AudioVisualizerManager::instance().start();
     connect(m_audioRefreshTimer, &QTimer::timeout, this, [this]() {
-        const bool wasPlaying = m_audioTracker.hasPlayingAudio();
-        const QSet<pid_t> prevPids = m_audioTracker.playingPids();
-
-        m_audioTracker.refresh(getKnownWindowsInfo());
-
-        const bool nowPlaying = m_audioTracker.hasPlayingAudio();
-        const QSet<pid_t> nowPids = m_audioTracker.playingPids();
-
-        OutlineAudioVisualizer::AudioVisualizerManager::instance().setActive(m_audioVisualizerEnabled && nowPlaying);
-
-        if (wasPlaying != nowPlaying || prevPids != nowPids) {
-            m_badgeTextureCache.clear();
-            m_hudHeaderTexture.reset();
-            m_hudHeaderCacheKey = -1;
-            m_hudHintBarTexture.reset();
-            m_hudHintBarCacheKey = -1;
-            if (m_jumpMode && m_audioFilterModeActive) {
-                m_jumpLetterToWindow = assignJumpLetters();
-            }
-            updateAnimationTimer();
-            if (effects) {
-                effects->addRepaintFull();
-            }
-        }
-
-        const int desiredInterval = nowPlaying ? 150 : 800;
-        if (m_audioRefreshTimer->interval() != desiredInterval) {
-            m_audioRefreshTimer->setInterval(desiredInterval);
-        }
-
-        if (nowPlaying && m_audioVisualizerEnabled && !m_animationTimer->isActive()) {
-            updateAnimationTimer();
-        }
-
-        if (!nowPlaying) {
-            updateAudioTrackingState(false);
-        }
+        triggerAsyncAudioRefresh(/*forceRepaintOnChange=*/true);
     });
 
     QDBusConnection::sessionBus().connect(
@@ -471,8 +435,13 @@ ActiveWindowOutlineEffect::~ActiveWindowOutlineEffect()
     if (m_previewSafetyTimer && m_previewSafetyTimer->isActive()) {
         m_previewSafetyTimer->stop();
     }
+    if (m_aliveFlag) {
+        m_aliveFlag->store(false);
+    }
     m_badgeTextureCache.clear();
+    clearHudRenderCaches();
     m_thumbnailCache.clear();
+    m_thumbnailRevision.clear();
     m_lastCaptureTimestamp.clear();
 
     if (m_animationTimer) {
@@ -972,7 +941,9 @@ void ActiveWindowOutlineEffect::reconfigure(ReconfigureFlags)
         }
     }
     m_badgeTextureCache.clear();
+    clearHudRenderCaches();
     m_thumbnailCache.clear();
+    m_thumbnailRevision.clear();
     m_lastCaptureTimestamp.clear();
     if (!m_lastMarkColor.isValid()) {
         m_lastMarkColor = m_markDefaultColor;
@@ -1187,31 +1158,89 @@ QList<OutlineAudio::WindowInfo> ActiveWindowOutlineEffect::getKnownWindowsInfo()
     return list;
 }
 
+void ActiveWindowOutlineEffect::triggerAsyncAudioRefresh(bool forceRepaintOnChange)
+{
+    if (m_audioRefreshInFlight.exchange(true)) {
+        return;
+    }
+
+    const QList<OutlineAudio::WindowInfo> knownWindows = getKnownWindowsInfo();
+    const std::shared_ptr<std::atomic<bool>> alive = m_aliveFlag;
+
+    QThread *worker = QThread::create([this, knownWindows, alive, forceRepaintOnChange]() {
+        OutlineAudio::AudioTracker::Snapshot snap;
+        if (alive && alive->load()) {
+            const QString connName = QStringLiteral("leapk-audio-%1").arg(reinterpret_cast<quintptr>(QThread::currentThreadId()));
+            {
+                QDBusConnection bus = QDBusConnection::connectToBus(QDBusConnection::SessionBus, connName);
+                snap = OutlineAudio::AudioTracker::collectSnapshot(knownWindows, bus);
+            }
+            QDBusConnection::disconnectFromBus(connName);
+        }
+
+        if (!alive || !alive->load()) {
+            return;
+        }
+
+        QMetaObject::invokeMethod(this, [this, snap = std::move(snap), alive, forceRepaintOnChange]() {
+            if (!alive || !alive->load()) {
+                return;
+            }
+            m_audioRefreshInFlight.store(false);
+
+            const bool wasPlaying = m_audioTracker.hasPlayingAudio();
+            const QSet<pid_t> prevPids = m_audioTracker.playingPids();
+
+            m_audioTracker.applySnapshot(snap);
+
+            const bool nowPlaying = m_audioTracker.hasPlayingAudio();
+            const QSet<pid_t> nowPids = m_audioTracker.playingPids();
+
+            OutlineAudioVisualizer::AudioVisualizerManager::instance().setActive(m_audioVisualizerEnabled && nowPlaying);
+
+            if (wasPlaying != nowPlaying || prevPids != nowPids) {
+                m_badgeTextureCache.clear();
+                m_hudHeaderTexture.reset();
+                m_hudHeaderCacheKey = -1;
+                m_hudHintBarTexture.reset();
+                m_hudHintBarCacheKey = -1;
+                if (m_jumpMode && m_audioFilterModeActive) {
+                    m_jumpLetterToWindow = assignJumpLetters();
+                }
+                updateAnimationTimer();
+                if (forceRepaintOnChange && effects) {
+                    if (m_jumpMode) {
+                        effects->addRepaintFull();
+                    } else {
+                        repaintAllOutlines();
+                    }
+                }
+            }
+
+            if (m_audioRefreshTimer) {
+                const int desiredInterval = nowPlaying ? 250 : 1000;
+                if (m_audioRefreshTimer->isActive() && m_audioRefreshTimer->interval() != desiredInterval) {
+                    m_audioRefreshTimer->setInterval(desiredInterval);
+                }
+            }
+
+            if (nowPlaying && m_audioVisualizerEnabled) {
+                updateAnimationTimer();
+            }
+
+            if (!nowPlaying) {
+                updateAudioTrackingState(false);
+            }
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start(QThread::LowPriority);
+}
+
 void ActiveWindowOutlineEffect::updateAudioTrackingState(bool forceImmediateRefresh)
 {
     if (forceImmediateRefresh) {
-        const bool wasPlaying = m_audioTracker.hasPlayingAudio();
-        const QSet<pid_t> prevPids = m_audioTracker.playingPids();
-
-        m_audioTracker.refresh(getKnownWindowsInfo());
-
-        const bool nowPlaying = m_audioTracker.hasPlayingAudio();
-        const QSet<pid_t> nowPids = m_audioTracker.playingPids();
-
-        if (wasPlaying != nowPlaying || prevPids != nowPids) {
-            m_badgeTextureCache.clear();
-            m_hudHeaderTexture.reset();
-            m_hudHeaderCacheKey = -1;
-            m_hudHintBarTexture.reset();
-            m_hudHintBarCacheKey = -1;
-            if (m_jumpMode && m_audioFilterModeActive) {
-                m_jumpLetterToWindow = assignJumpLetters();
-            }
-            updateAnimationTimer();
-            if (effects) {
-                effects->addRepaintFull();
-            }
-        }
+        triggerAsyncAudioRefresh(/*forceRepaintOnChange=*/true);
     }
 
     const bool badgesAlwaysOn = (m_outlineEnabled && m_badgeConfig.windowBadgesEnabled && m_badgeDisplayMode == 1);
@@ -1236,7 +1265,7 @@ void ActiveWindowOutlineEffect::updateAudioTrackingState(bool forceImmediateRefr
     }
 
     if (m_audioRefreshTimer) {
-        const int desiredInterval = m_audioTracker.hasPlayingAudio() ? 150 : 800;
+        const int desiredInterval = m_audioTracker.hasPlayingAudio() ? 250 : 1000;
         if (!m_audioRefreshTimer->isActive()) {
             m_audioRefreshTimer->start(desiredInterval);
         } else if (m_audioRefreshTimer->interval() != desiredInterval) {
@@ -1402,7 +1431,10 @@ void ActiveWindowOutlineEffect::slotWindowDeleted(EffectWindow *w)
     m_smartAccentCache.remove(w);
     m_floatingWindows.remove(w);
     m_thumbnailCache.remove(w);
+    m_thumbnailRevision.remove(w);
     m_lastCaptureTimestamp.remove(w);
+    m_hudLastDrawnBaseRects.remove(w);
+    m_hudPrevCardBaseRects.remove(w);
     m_markedWindows.remove(w);
     m_markedWindowLetters.remove(w);
     m_markedWindowLabels.remove(w);
@@ -1602,11 +1634,7 @@ void ActiveWindowOutlineEffect::slotWindowActivated(EffectWindow *w)
     if (m_jumpMode) {
         if (w != m_activeWindow) {
             m_hudPrevActiveWindow = m_activeWindow;
-            m_hudPrevMarkerRect = m_hudLastDrawnMarkerRect.isValid() ? m_hudLastDrawnMarkerRect : m_hudCurrentMarkerRect;
-            m_hudPrevActiveDockIndex = m_hudCurrentActiveDockIndex;
-            m_hudSelectAnimTimer.restart();
-            m_hudSelectAnimActive = true;
-            updateAnimationTimer();
+            beginHudSelectionAnimation();
         }
         m_activeWindow = w;
         repaintAllOutlines();
@@ -2026,7 +2054,9 @@ void ActiveWindowOutlineEffect::clearAllMarks()
     m_markedWindowLetters.clear();
     m_markedWindowLabels.clear();
     m_badgeTextureCache.clear();
+    clearHudRenderCaches();
     m_thumbnailCache.clear();
+    m_thumbnailRevision.clear();
     m_lastCaptureTimestamp.clear();
     repaintAllOutlines();
     effects->addRepaintFull();
@@ -2139,21 +2169,33 @@ void ActiveWindowOutlineEffect::slotWindowFullScreenChanged(EffectWindow *w)
 
 void ActiveWindowOutlineEffect::slotWindowDamaged(EffectWindow *w)
 {
-    if (!w || w->isDeleted()) {
+    if (!w || w->isDeleted() || !isEligibleOutlineWindow(w)) {
         return;
     }
     const OutlineBadge::BadgeConfig &cfg = m_badgePreviewActive ? m_previewBadgeConfig : m_badgeConfig;
-    const bool wantThumbnail = (cfg.windowShowThumbnail || cfg.hudShowThumbnail)
+    const bool wantHudThumb = (m_hudThumbnailMode == 2) ? false : (cfg.hudShowThumbnail || m_hudThumbnailMode == 1);
+    const bool wantThumbnail = (cfg.windowShowThumbnail || wantHudThumb)
         || (m_badgePreviewActive && (m_previewBadgeConfig.windowShowThumbnail || m_previewBadgeConfig.hudShowThumbnail));
     if (!wantThumbnail) {
         return;
     }
-    m_thumbnailCache.remove(w);
-    m_lastCaptureTimestamp.remove(w);
+
     const bool showContinuousBadges = m_outlineEnabled && (m_badgeDisplayMode == 1) && (!isPopupBlockingActive() || (!hasVisibleBlockingPopup() && !m_visibilityState.popupBlocked));
     const bool hasBadgesToDraw = (showContinuousBadges || (m_outlineEnabled && m_jumpMode) || m_badgePreviewActive);
-    if (hasBadgesToDraw) {
-        m_badgeTextureCache.clear();
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const qint64 lastCapture = m_lastCaptureTimestamp.value(w, 0);
+    const qint64 minInterval = hasBadgesToDraw ? (m_badgeLivePreviews ? 50 : 750) : 2500;
+    if (lastCapture != 0 && (now - lastCapture) < minInterval) {
+        return;
+    }
+
+    // Keep the existing m_thumbnailCache[w] entry intact until replaced so cards never flicker,
+    // and defer recapture during active 250ms HUD transitions to keep frame times flat.
+    if (m_jumpMode && m_hudSelectAnimActive && m_hudSelectAnimTimer.isValid() && m_hudSelectAnimTimer.elapsed() < 250) {
+        return;
+    }
+    m_lastCaptureTimestamp.remove(w);
+    if (hasBadgesToDraw && m_badgeLivePreviews && effects && !m_hudSelectAnimActive) {
         effects->addRepaintFull();
     }
 }

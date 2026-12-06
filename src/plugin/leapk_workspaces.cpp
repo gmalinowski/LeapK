@@ -1981,11 +1981,7 @@ void ActiveWindowOutlineEffect::traverseRecentWindows(int direction)
         : m_activeWindow;
     if (candidate != prevWindow) {
         m_hudPrevActiveWindow = prevWindow;
-        m_hudPrevMarkerRect = m_hudLastDrawnMarkerRect.isValid() ? m_hudLastDrawnMarkerRect : m_hudCurrentMarkerRect;
-        m_hudPrevActiveDockIndex = m_hudCurrentActiveDockIndex;
-        m_hudSelectAnimTimer.restart();
-        m_hudSelectAnimActive = true;
-        updateAnimationTimer();
+        beginHudSelectionAnimation();
     }
     m_hudCandidateWindow = candidate;
     playThemedSound(OutlineSound::SoundEffect::NavTab);

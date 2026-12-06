@@ -30,20 +30,26 @@ void ActiveWindowOutlineEffect::paintWindow(const RenderTarget &renderTarget,
     const bool wantHudThumb = (m_hudThumbnailMode == 2) ? false : (cfg.hudShowThumbnail || m_hudThumbnailMode == 1);
     const bool wantThumbnail = (cfg.windowShowThumbnail || wantHudThumb)
         || (m_badgePreviewActive && (m_previewBadgeConfig.windowShowThumbnail || m_previewBadgeConfig.hudShowThumbnail));
-    if (wantThumbnail && w && !w->isDeleted() && isEligibleOutlineWindow(w)
-        && !w->isMinimized() && w->isVisible() && !isWindowObscured(w)
-        && !(effects && effects->isScreenLocked()) && !w->isLockScreen()
-        && !m_inThumbnailCapture) {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        const qint64 lastCapture = m_lastCaptureTimestamp.value(w, 0);
-        const qint64 throttleInterval = m_badgeLivePreviews ? 33 : 1000;
-        if (!m_thumbnailCache.contains(w) || (now - lastCapture >= throttleInterval)) {
-            const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
-            const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
-            const QSize targetSize(qMax(cfg.windowThumbnailWidth, effHudW) * 2,
-                                   qMax(cfg.windowThumbnailHeight, effHudH) * 2);
-            captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
-            m_lastCaptureTimestamp[w] = now;
+    if (wantThumbnail && w && !m_inThumbnailCapture && !w->isDeleted()
+        && !w->isMinimized() && w->isVisible() && !w->isLockScreen()
+        && !(effects && effects->isScreenLocked())) {
+        const bool activelyShowingThumbs = m_jumpMode || m_badgePreviewActive
+            || (m_outlineEnabled && m_badgeConfig.windowBadgesEnabled && m_badgeDisplayMode == 1 && cfg.windowShowThumbnail);
+        const bool midHudAnim = (m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0);
+        if (!midHudAnim && (activelyShowingThumbs || !isAnimationActive())) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const qint64 lastCapture = m_lastCaptureTimestamp.value(w, 0);
+            const qint64 throttleInterval = !activelyShowingThumbs ? 2500 : (m_badgeLivePreviews ? 33 : 1000);
+            if (!m_thumbnailCache.contains(w) || (now - lastCapture >= throttleInterval)) {
+                if (isEligibleOutlineWindow(w) && !isWindowObscured(w)) {
+                    const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
+                    const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
+                    const QSize targetSize(qMax(cfg.windowThumbnailWidth, effHudW) * 2,
+                                           qMax(cfg.windowThumbnailHeight, effHudH) * 2);
+                    captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
+                    m_lastCaptureTimestamp[w] = now;
+                }
+            }
         }
     }
 
@@ -73,20 +79,26 @@ void ActiveWindowOutlineEffect::drawWindow(const RenderTarget &renderTarget,
     const bool wantHudThumb = (m_hudThumbnailMode == 2) ? false : (cfg.hudShowThumbnail || m_hudThumbnailMode == 1);
     const bool wantThumbnail = (cfg.windowShowThumbnail || wantHudThumb)
         || (m_badgePreviewActive && (m_previewBadgeConfig.windowShowThumbnail || m_previewBadgeConfig.hudShowThumbnail));
-    if (wantThumbnail && w && !w->isDeleted() && isEligibleOutlineWindow(w)
-        && !w->isMinimized() && w->isVisible() && !isWindowObscured(w)
-        && !(effects && effects->isScreenLocked()) && !w->isLockScreen()
-        && !m_inThumbnailCapture) {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        const qint64 lastCapture = m_lastCaptureTimestamp.value(w, 0);
-        const qint64 throttleInterval = m_badgeLivePreviews ? 33 : 1000;
-        if (!m_thumbnailCache.contains(w) || (now - lastCapture >= throttleInterval)) {
-            const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
-            const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
-            const QSize targetSize(qMax(cfg.windowThumbnailWidth, effHudW) * 2,
-                                   qMax(cfg.windowThumbnailHeight, effHudH) * 2);
-            captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
-            m_lastCaptureTimestamp[w] = now;
+    if (wantThumbnail && w && !m_inThumbnailCapture && !w->isDeleted()
+        && !w->isMinimized() && w->isVisible() && !w->isLockScreen()
+        && !(effects && effects->isScreenLocked())) {
+        const bool activelyShowingThumbs = m_jumpMode || m_badgePreviewActive
+            || (m_outlineEnabled && m_badgeConfig.windowBadgesEnabled && m_badgeDisplayMode == 1 && cfg.windowShowThumbnail);
+        const bool midHudAnim = (m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0);
+        if (!midHudAnim && (activelyShowingThumbs || !isAnimationActive())) {
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            const qint64 lastCapture = m_lastCaptureTimestamp.value(w, 0);
+            const qint64 throttleInterval = !activelyShowingThumbs ? 2500 : (m_badgeLivePreviews ? 33 : 1000);
+            if (!m_thumbnailCache.contains(w) || (now - lastCapture >= throttleInterval)) {
+                if (isEligibleOutlineWindow(w) && !isWindowObscured(w)) {
+                    const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
+                    const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
+                    const QSize targetSize(qMax(cfg.windowThumbnailWidth, effHudW) * 2,
+                                           qMax(cfg.windowThumbnailHeight, effHudH) * 2);
+                    captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
+                    m_lastCaptureTimestamp[w] = now;
+                }
+            }
         }
     }
 
@@ -114,11 +126,27 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
     auto it = m_thumbnailCache.find(target);
     const qint64 lastCapture = m_lastCaptureTimestamp.value(target, 0);
     const qint64 cacheInterval = m_badgeLivePreviews ? 33 : 750;
+    const bool midHudAnim = !m_badgeLivePreviews && m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0;
 
-    // Fast-path: return cached thumbnail if captured recently (avoids GPU-to-CPU stalls during animations)
-    if (!forceBlit && it != m_thumbnailCache.end() && !it.value().isNull() && (now - lastCapture < cacheInterval)) {
+    // Fast-path: return cached thumbnail if captured recently or during active HUD transition
+    // (avoids synchronous GPU-to-CPU glReadPixels stalls mid-animation)
+    if (!forceBlit && it != m_thumbnailCache.end() && !it.value().isNull() && (midHudAnim || (now - lastCapture < cacheInterval))) {
         return it.value();
     }
+
+    auto commitThumb = [&](QImage &thumb, bool updateTimestamp) -> QImage {
+        const qsizetype byteCount = thumb.sizeInBytes();
+        uchar *bits = thumb.bits();
+        for (qsizetype i = 3; i < byteCount; i += 4) {
+            bits[i] = 255;
+        }
+        m_thumbnailCache[target] = thumb;
+        m_thumbnailRevision[target] = m_thumbnailRevision.value(target, 0) + 1;
+        if (updateTimestamp) {
+            m_lastCaptureTimestamp[target] = now;
+        }
+        return thumb;
+    };
 
     const QRectF frameGeo = target->frameGeometry();
     const QSize winSize = frameGeo.size().toSize();
@@ -145,11 +173,7 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
                     if (thumb.format() != QImage::Format_RGBA8888 && thumb.format() != QImage::Format_ARGB32_Premultiplied) {
                         thumb = thumb.convertToFormat(QImage::Format_RGBA8888);
                     }
-                    for (qsizetype i = 3; i < thumb.sizeInBytes(); i += 4) {
-                        thumb.bits()[i] = 255;
-                    }
-                    m_thumbnailCache[target] = thumb;
-                    return thumb;
+                    return commitThumb(thumb, false);
                 }
             }
 
@@ -182,15 +206,10 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
                         if (thumb.format() != QImage::Format_RGBA8888 && thumb.format() != QImage::Format_ARGB32_Premultiplied) {
                             thumb = thumb.convertToFormat(QImage::Format_RGBA8888);
                         }
-                        for (qsizetype i = 3; i < thumb.sizeInBytes(); i += 4) {
-                            thumb.bits()[i] = 255;
-                        }
-                        m_thumbnailCache[target] = thumb;
-                        m_lastCaptureTimestamp[target] = now;
                         if (savedFbo && GLFramebuffer::currentFramebuffer() != savedFbo) {
                             GLFramebuffer::pushFramebuffer(savedFbo);
                         }
-                        return thumb;
+                        return commitThumb(thumb, true);
                     }
                 }
                 if (savedFbo && GLFramebuffer::currentFramebuffer() != savedFbo) {
@@ -241,12 +260,7 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
                                     thumb = thumb.mirrored(false, true);
 #endif
                                 }
-                                for (qsizetype i = 3; i < thumb.sizeInBytes(); i += 4) {
-                                    thumb.bits()[i] = 255;
-                                }
-                                m_thumbnailCache[target] = thumb;
-                                m_lastCaptureTimestamp[target] = now;
-                                return thumb;
+                                return commitThumb(thumb, true);
                             }
                         }
                     }
@@ -319,12 +333,7 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
                     }
                 }
                 if (hasContent) {
-                    for (qsizetype i = 3; i < thumb.sizeInBytes(); i += 4) {
-                        thumb.bits()[i] = 255;
-                    }
-                    m_thumbnailCache[target] = thumb;
-                    m_lastCaptureTimestamp[target] = now;
-                    return thumb;
+                    return commitThumb(thumb, true);
                 }
             }
         }
@@ -360,6 +369,7 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
     }
     p.end();
     m_thumbnailCache[target] = fallback;
+    m_thumbnailRevision[target] = m_thumbnailRevision.value(target, 0) + 1;
     return fallback;
 }
 
@@ -381,14 +391,32 @@ QRectF ActiveWindowOutlineEffect::expandedGeometryFor(EffectWindow *w) const
 
 void ActiveWindowOutlineEffect::prepareScreenPaint(ScreenPrePaintData &data)
 {
+    ++m_paintFrameId;
 #ifndef ACTIVE_WINDOW_OUTLINE_LEGACY_PAINT_TYPES
     m_sceneView = qobject_cast<SceneView *>(data.view);
 #endif
-    if (!m_outlineEnabled) {
+    if (!m_outlineEnabled && !m_badgePreviewActive) {
         return;
     }
     if (m_visibilityState.needsSelfHeal(hasVisibleBlockingPopup())) {
         updatePopupBlockingState();
+    }
+
+    // Advance visibility & delayed-hide fade curves ONCE per compositor frame using
+    // sub-millisecond monotonic time (VSync-synced with zero QTimer jitter).
+    const qreal elapsedSec = currentAnimationTimeSec();
+    m_visibilityState.stepTransition(elapsedSec, m_visibilityConfig.fadeDuration);
+    if (m_delayedHideWindow && !m_delayedHideWindow->isDeleted()
+        && m_delayedHideWindow->isOnCurrentDesktop() && !m_delayedHideWindow->isMinimized()) {
+        const bool delayedOpacityChanged = m_delayedHideState.stepTransition(elapsedSec, m_visibilityConfig.fadeDuration);
+        if (!m_delayedHideState.isEffectivelyVisible() && delayedOpacityChanged) {
+            data.paint += expandedGeometryFor(m_delayedHideWindow).toAlignedRect();
+            m_suppressedWindows.remove(m_delayedHideWindow);
+            m_lastGeometry.remove(m_delayedHideWindow);
+            m_outlineCache.remove(m_delayedHideWindow);
+            m_delayedHideWindow = nullptr;
+            m_delayedHideState.reset();
+        }
     }
 
     EffectWindow *w = (m_jumpMode && m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())
@@ -498,8 +526,9 @@ void ActiveWindowOutlineEffect::prepareScreenPaint(ScreenPrePaintData &data)
         }
         data.paint += effects->virtualScreenGeometry();
     } else if (m_badgeDisplayMode == 1) {
-        const QMap<QChar, EffectWindow *> backgroundBadges = assignJumpLetters();
-        for (auto it = backgroundBadges.constBegin(); it != backgroundBadges.constEnd(); ++it) {
+        m_cachedAssignLetters = assignJumpLetters();
+        m_assignLettersFrameId = m_paintFrameId;
+        for (auto it = m_cachedAssignLetters.constBegin(); it != m_cachedAssignLetters.constEnd(); ++it) {
             EffectWindow *jw = it.value();
             if (jw && jw != m_activeWindow && (!effects || jw != effects->activeWindow()) && !jw->isDeleted() && jw->isOnCurrentDesktop()) {
                 data.paint += jw->frameGeometry().toAlignedRect();
@@ -652,7 +681,7 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
     QElapsedTimer leapkTimer;
     leapkTimer.start();
 
-    const qreal elapsedSec = m_animationClock.isValid() ? (m_animationClock.elapsed() / 1000.0) : 0.0;
+    const qreal elapsedSec = currentAnimationTimeSec();
     const qreal sampleInterval = 1.0 / qMax<qreal>(0.1, m_ambilightFrequency);
     const bool timeToSample = m_ambilightSampleNeeded || ((elapsedSec - m_lastAmbilightSampleTime) >= sampleInterval);
 
@@ -671,10 +700,13 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
     const bool wantHudThumb = (m_hudThumbnailMode == 2) ? false : (activeBadgeCfg.hudShowThumbnail || m_hudThumbnailMode == 1);
     const bool wantThumbnail = (activeBadgeCfg.windowShowThumbnail || wantHudThumb || m_badgeShowThumbnail)
         || (m_badgePreviewActive && (m_previewBadgeConfig.windowShowThumbnail || m_previewBadgeConfig.hudShowThumbnail));
-    if (wantThumbnail && !inhibited) {
+    const bool activelyShowingThumbs = m_jumpMode || m_badgePreviewActive
+        || (m_outlineEnabled && m_badgeConfig.windowBadgesEnabled && m_badgeDisplayMode == 1 && activeBadgeCfg.windowShowThumbnail);
+    const bool midHudAnim = (m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0);
+    if (wantThumbnail && !inhibited && !midHudAnim && (activelyShowingThumbs || !isAnimationActive())) {
         const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
         const qint64 lastCapture = m_lastCaptureTimestamp.value(m_activeWindow, 0);
-        const qint64 throttleInterval = m_badgeLivePreviews ? 33 : 1000;
+        const qint64 throttleInterval = !activelyShowingThumbs ? 2500 : (m_badgeLivePreviews ? 33 : 1000);
         if (m_activeWindow && m_activeWindow->isOnCurrentDesktop()
             && !m_activeWindow->isMinimized() && m_activeWindow->isVisible() && !m_activeWindow->isDeleted()
             && (!m_thumbnailCache.contains(m_activeWindow) || (nowMs - lastCapture >= throttleInterval))) {
@@ -835,7 +867,11 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
 
     if (!m_jumpMode && showContinuousBadges) {
         const int badgeH = m_badgeConfig.windowBadgeSize;
-        const QMap<QChar, EffectWindow *> backgroundBadges = assignJumpLetters();
+        if (m_assignLettersFrameId != m_paintFrameId) {
+            m_cachedAssignLetters = assignJumpLetters();
+            m_assignLettersFrameId = m_paintFrameId;
+        }
+        const QMap<QChar, EffectWindow *> &backgroundBadges = m_cachedAssignLetters;
         const QRectF screenRect = viewport.renderRect();
         for (auto it = backgroundBadges.constBegin(); it != backgroundBadges.constEnd(); ++it) {
             const QChar letter = it.key();
@@ -969,10 +1005,11 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
         EffectWindow *hudRefWindow = (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())
             ? m_hudCandidateWindow.data()
             : ((m_jumpMode && m_hudOriginWindow) ? m_hudOriginWindow.data() : w);
-        const qint64 hudAnimElapsed = (m_hudSelectAnimActive && m_hudSelectAnimTimer.isValid())
-            ? m_hudSelectAnimTimer.elapsed()
-            : 999;
-        const bool isSelectAnim = m_jumpMode && m_hudSelectAnimActive && (hudAnimElapsed < 250);
+        const qreal hudAnimElapsed = hudSelectAnimElapsedMs();
+        const bool isSelectAnim = m_jumpMode && m_hudSelectAnimActive && (hudAnimElapsed < 250.0);
+        if (isSelectAnim) {
+            m_postPaintNeedsFinalAnimFrame = true;
+        }
         const qreal animProgress = isSelectAnim ? qBound(0.0, hudAnimElapsed / 250.0, 1.0) : 1.0;
         const qreal easeOut = 1.0 - std::pow(1.0 - animProgress, 3.0);
 
@@ -1431,13 +1468,6 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
         const QPointF toastCenter(screenRect.center().x(), screenRect.top() + 70.0);
         const QString msg = QStringLiteral("⚠ No window assigned to '%1' — Press a valid letter or Esc").arg(m_invalidJumpKey);
         renderFloatingPill(renderTarget, viewport, msg, toastCenter, QColor(190, 30, 45, 235), QColor(255, 255, 255), 11, screenRect.width() - 60.0);
-        if (m_invalidJumpKeyTimer.elapsed() < 1200 && effects) {
-            effects->addRepaintFull();
-        }
-    }
-
-    if (m_badgeLivePreviews && hasBadgesToDraw && wantThumbnail && !inhibited) {
-        effects->addRepaintFull();
     }
 
     updateNerdStatsMetrics(leapkTimer.nsecsElapsed());
@@ -1455,6 +1485,79 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
 #ifdef ACTIVE_WINDOW_OUTLINE_BOOL_PAINT_SCREEN
     return true;
 #endif
+}
+
+void ActiveWindowOutlineEffect::postPaintScreen()
+{
+    effects->postPaintScreen();
+
+    if (!effects) {
+        return;
+    }
+
+    // Complete settled state cleanly after 250ms HUD transition finishes
+    bool scheduleFinalSettle = false;
+    if (m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() >= 250.0) {
+        m_hudSelectAnimActive = false;
+        if (m_postPaintNeedsFinalAnimFrame) {
+            m_postPaintNeedsFinalAnimFrame = false;
+            scheduleFinalSettle = true;
+        }
+    } else if (!m_jumpMode) {
+        m_hudSelectAnimActive = false;
+        m_postPaintNeedsFinalAnimFrame = false;
+    }
+
+    const OutlineBadge::BadgeConfig &activeBadgeCfg = m_badgePreviewActive ? m_previewBadgeConfig : m_badgeConfig;
+    const bool wantHudThumb = (m_hudThumbnailMode == 2) ? false : (activeBadgeCfg.hudShowThumbnail || m_hudThumbnailMode == 1);
+    const bool wantThumbnail = (activeBadgeCfg.windowShowThumbnail || wantHudThumb || m_badgeShowThumbnail)
+        || (m_badgePreviewActive && (m_previewBadgeConfig.windowShowThumbnail || m_previewBadgeConfig.hudShowThumbnail));
+    const bool showContinuousBadges = m_outlineEnabled && m_badgeConfig.windowBadgesEnabled && (m_badgeDisplayMode == 1)
+        && (!isPopupBlockingActive() || (!hasVisibleBlockingPopup() && !m_visibilityState.popupBlocked));
+    const bool livePreviewRepaint = m_badgeLivePreviews && wantThumbnail && (showContinuousBadges || (m_outlineEnabled && m_jumpMode) || m_badgePreviewActive);
+
+    const bool animating = isAnimationActive();
+    if (animating || scheduleFinalSettle || livePreviewRepaint) {
+        if (m_jumpMode || m_badgePreviewActive || m_tilingEditModeActive || livePreviewRepaint) {
+            effects->addRepaintFull();
+        } else {
+            // Dirty-region only for window-outline & audio-frame animations (avoids full-screen recompositing)
+            EffectWindow *w = m_activeWindow;
+            if (w && !w->isDeleted() && shouldOutlineWindow(w)) {
+                effects->addRepaint(expandedGeometryFor(w));
+            }
+            if (m_delayedHideWindow && !m_delayedHideWindow->isDeleted()
+                && m_delayedHideWindow->isOnCurrentDesktop() && !m_delayedHideWindow->isMinimized()) {
+                effects->addRepaint(expandedGeometryFor(m_delayedHideWindow));
+            }
+            if ((m_audioShaderRuleEnabled || m_audioWindowFramePulseEnabled || m_audioWindowFrameColorSequenceEnabled || m_audioVisualizerEnabled)
+                && m_audioTracker.hasPlayingAudio()
+                && (m_audioWindowFrameShaderMode == QLatin1String("always") || m_audioWindowFrameShaderMode == QLatin1String("inactive"))) {
+                for (EffectWindow *aw : effects->stackingOrder()) {
+                    if (aw && aw != w && !aw->isDeleted() && !aw->isMinimized()
+                        && aw->isOnCurrentDesktop() && isEligibleOutlineWindow(aw)
+                        && m_audioTracker.isWindowPlaying(aw->pid(), aw->caption(), aw->windowClass())) {
+                        effects->addRepaint(expandedGeometryFor(aw));
+                    }
+                }
+            }
+            if (showContinuousBadges && m_audioTracker.hasPlayingAudio()) {
+                for (auto it = m_cachedAssignLetters.constBegin(); it != m_cachedAssignLetters.constEnd(); ++it) {
+                    EffectWindow *bw = it.value();
+                    if (bw && !bw->isDeleted() && bw->isOnCurrentDesktop() && !bw->isMinimized()
+                        && m_audioTracker.isWindowPlaying(bw->pid(), bw->caption(), bw->windowClass())) {
+                        effects->addRepaint(bw->frameGeometry());
+                    }
+                }
+            }
+        }
+        // Push back fallback watchdog while VSync frame streaming is healthy
+        if (m_animationTimer && m_animationTimer->isActive()) {
+            m_animationTimer->start();
+        }
+    } else if (m_animationTimer && m_animationTimer->isActive()) {
+        m_animationTimer->stop();
+    }
 }
 
 
