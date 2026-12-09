@@ -1789,7 +1789,8 @@ void ActiveWindowOutlineEffect::renderBadge(const RenderTarget &renderTarget,
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const qint64 lastCapture = m_lastCaptureTimestamp.value(target, 0);
     const qint64 cacheInterval = m_badgeLivePreviews ? 33 : 750;
-    const bool cacheExpired = showThumbOnWindow && (now - lastCapture >= cacheInterval);
+    const bool midHudAnim = m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0;
+    const bool cacheExpired = !midHudAnim && showThumbOnWindow && (now - lastCapture >= cacheInterval);
 
     if (!cacheExpired && it != m_badgeTextureCache.end()) {
         texture = it.value();
@@ -1810,6 +1811,9 @@ void ActiveWindowOutlineEffect::renderBadge(const RenderTarget &renderTarget,
         uploaded->setFilter(GL_LINEAR);
         uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
         texture = std::shared_ptr<GLTexture>(uploaded.release());
+        if (m_badgeTextureCache.size() >= 192) {
+            m_badgeTextureCache.clear();
+        }
         m_badgeTextureCache[key] = texture;
     }
 
@@ -2095,8 +2099,9 @@ QList<QRectF> ActiveWindowOutlineEffect::computeHudPillRects(
             customLabel = QStringLiteral("● %1").arg(customLabel);
         }
         const bool hasIcon = effCfg.hudShowIcon && !target->icon().isNull();
-        const bool hasThumb = effCfg.hudShowThumbnail && m_thumbnailCache.contains(target);
-        const QSize thumbSize = hasThumb ? m_thumbnailCache.value(target).size() : QSize();
+        auto thumbIt = effCfg.hudShowThumbnail ? m_thumbnailCache.constFind(target) : m_thumbnailCache.constEnd();
+        const bool hasThumb = (thumbIt != m_thumbnailCache.constEnd() && !thumbIt.value().isNull());
+        const QSize thumbSize = hasThumb ? thumbIt.value().size() : QSize();
         const bool isStashed = isWindowInStash(target);
         const bool isPinned = isWindowPinned(target);
         const bool isPlayingAudio = m_audioTracker.isWindowPlaying(target->pid(), target->caption(), target->windowClass());
@@ -2374,7 +2379,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
 
     const qreal animElapsed = hudSelectAnimElapsedMs();
     const bool isAnimActive = m_jumpMode && m_hudSelectAnimActive && (animElapsed < 250.0);
-    const bool midHudAnim = isAnimActive && !m_badgeLivePreviews;
+    const bool midHudAnim = isAnimActive;
     const qint64 nowMs = QDateTime::currentMSecsSinceEpoch();
     const qint64 thumbInterval = m_badgeLivePreviews ? 33 : 750;
     const quint64 cfgThemeHash = static_cast<quint64>(qHash(cfg.activeThemeId)) ^ (static_cast<quint64>(qHash(cfg.activeThemeParamsJson)) << 1);
@@ -2506,7 +2511,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         const qreal w = img.width() / scale;
         const qreal h = img.height() / scale;
         auto texPtr = std::shared_ptr<GLTexture>(uploaded.release());
-        if (m_hudCardTextureCache.size() >= 96) {
+        if (m_hudCardTextureCache.size() >= 192) {
             m_hudCardTextureCache.clear();
         }
         m_hudCardTextureCache.insert(cardKey, {texPtr, QSizeF(w, h)});
@@ -2847,7 +2852,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
             uploaded->setFilter(GL_LINEAR);
             uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
             shadowTex = std::shared_ptr<GLTexture>(uploaded.release());
-            if (m_hudShadowTextureCache.size() >= 32) {
+            if (m_hudShadowTextureCache.size() >= 128) {
                 m_hudShadowTextureCache.clear();
             }
             m_hudShadowTextureCache.insert(shKey, shadowTex);

@@ -126,7 +126,7 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
     auto it = m_thumbnailCache.find(target);
     const qint64 lastCapture = m_lastCaptureTimestamp.value(target, 0);
     const qint64 cacheInterval = m_badgeLivePreviews ? 33 : 750;
-    const bool midHudAnim = !m_badgeLivePreviews && m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0;
+    const bool midHudAnim = m_jumpMode && m_hudSelectAnimActive && hudSelectAnimElapsedMs() < 250.0;
 
     // Fast-path: return cached thumbnail if captured recently or during active HUD transition
     // (avoids synchronous GPU-to-CPU glReadPixels stalls mid-animation)
@@ -1284,8 +1284,12 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
                 bgCol = m_badgeConfig.defaultBgColor;
             }
 
-            // Animate smooth transition of badge highlight between windows
+            // Animate smooth transition of badge highlight between windows via GPU alpha crossfade
+            // (keeps m_badgeTextureCache 100% hit during transition with zero CPU rasterization)
             qreal badgeOpacity = 1.0;
+            bool hasOverlayActiveCol = false;
+            QColor overlayActiveCol;
+            qreal overlayAlpha = 0.0;
             if (isSelectAnim) {
                 if (target == m_hudPrevActiveWindow.data() && target != w) {
                     QColor activeCol = resolveColor(1.0, target);
@@ -1293,26 +1297,26 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
                         activeCol = m_customColor.isValid() ? m_customColor : m_badgeConfig.defaultBgColor;
                     }
                     const qreal fade = 1.0 - easeOut; // 1.0 down to 0.0
-                    int r = qBound(0, qRound(bgCol.red() + (activeCol.red() - bgCol.red()) * fade), 255);
-                    int g = qBound(0, qRound(bgCol.green() + (activeCol.green() - bgCol.green()) * fade), 255);
-                    int b = qBound(0, qRound(bgCol.blue() + (activeCol.blue() - bgCol.blue()) * fade), 255);
-                    int a = qBound(0, qRound(bgCol.alpha() + (activeCol.alpha() - bgCol.alpha()) * fade), 255);
-                    bgCol = QColor(r, g, b, a);
-
                     if (!m_badgeConfig.windowBadgesEnabled) {
+                        bgCol = activeCol;
                         badgeOpacity = fade;
+                    } else if (activeCol != bgCol && fade > 0.005) {
+                        hasOverlayActiveCol = true;
+                        overlayActiveCol = activeCol;
+                        overlayAlpha = fade;
                     }
                 } else if (target == w && m_hudPrevActiveWindow) {
-                    QColor baseCol = m_badgeConfig.defaultBgColor;
                     const qreal rise = easeOut; // 0.0 up to 1.0
-                    int r = qBound(0, qRound(baseCol.red() + (bgCol.red() - baseCol.red()) * rise), 255);
-                    int g = qBound(0, qRound(baseCol.green() + (bgCol.green() - baseCol.green()) * rise), 255);
-                    int b = qBound(0, qRound(baseCol.blue() + (bgCol.blue() - baseCol.blue()) * rise), 255);
-                    int a = qBound(0, qRound(baseCol.alpha() + (bgCol.alpha() - baseCol.alpha()) * rise), 255);
-                    bgCol = QColor(r, g, b, a);
-
                     if (!m_badgeConfig.windowBadgesEnabled) {
                         badgeOpacity = rise;
+                    } else {
+                        const QColor baseCol = m_badgeConfig.defaultBgColor;
+                        if (baseCol != bgCol && rise < 0.995) {
+                            overlayActiveCol = bgCol;
+                            bgCol = baseCol;
+                            hasOverlayActiveCol = true;
+                            overlayAlpha = rise;
+                        }
                     }
                 }
             }
@@ -1354,6 +1358,10 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
                 }
             }
             renderBadge(renderTarget, viewport, badgeRect, letter, bgCol, textCol, true, m_badgeConfig.jumpBadgeSize, customLabel, target, recentKey, isRecent, badgeOpacity);
+            if (hasOverlayActiveCol) {
+                const QColor overlayTextCol = OutlineBadge::contrastingTextColor(overlayActiveCol);
+                renderBadge(renderTarget, viewport, badgeRect, letter, overlayActiveCol, overlayTextCol, true, m_badgeConfig.jumpBadgeSize, customLabel, target, recentKey, isRecent, overlayAlpha);
+            }
             m_hudOnscreenBadgeRects.append(qMakePair(badgeRect, target));
         }
 
