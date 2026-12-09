@@ -1472,7 +1472,9 @@ void ActiveWindowOutlineEffect::ensureTilingNoMinSizeRule()
     }
 }
 
-void ActiveWindowOutlineEffect::performTilingSwap(EffectWindow *target)
+void ActiveWindowOutlineEffect::performTilingSwap(EffectWindow *target,
+                                                  EffectWindow *preferredSlotWindow,
+                                                  int preferredSlotIndex)
 {
     if (!m_tilingActive || !target || target->isDeleted()) {
         if (effects && target && !target->isDeleted()) {
@@ -1505,7 +1507,7 @@ void ActiveWindowOutlineEffect::performTilingSwap(EffectWindow *target)
 
     // 2. Target is OUTSIDE of tiling (background / minimized / stash):
     // If there is an empty tile slot, populate it first without displacing existing tiled windows!
-    // Otherwise, swap it into the currently active tile slot.
+    // Otherwise, swap it into the originating / currently active tile slot.
     int targetSlotIdx = -1;
     for (int i = 0; i < m_activeTilingSlots.size(); ++i) {
         if (!m_activeTilingSlots[i].window || m_activeTilingSlots[i].window->isDeleted()) {
@@ -1514,8 +1516,17 @@ void ActiveWindowOutlineEffect::performTilingSwap(EffectWindow *target)
         }
     }
 
+    if (targetSlotIdx < 0 && preferredSlotWindow && !preferredSlotWindow->isDeleted()) {
+        targetSlotIdx = findTileSlotIndexForWindow(preferredSlotWindow);
+    }
+    if (targetSlotIdx < 0 && preferredSlotIndex >= 0 && preferredSlotIndex < m_activeTilingSlots.size()) {
+        targetSlotIdx = preferredSlotIndex;
+    }
     if (targetSlotIdx < 0) {
         targetSlotIdx = findTileSlotIndexForWindow(m_activeWindow);
+        if (targetSlotIdx < 0 && m_hudOriginWindow && !m_hudOriginWindow->isDeleted()) {
+            targetSlotIdx = findTileSlotIndexForWindow(m_hudOriginWindow.data());
+        }
         if (targetSlotIdx < 0 || targetSlotIdx >= m_activeTilingSlots.size()) {
             targetSlotIdx = 0;
         }

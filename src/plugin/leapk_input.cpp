@@ -162,6 +162,11 @@ void ActiveWindowOutlineEffect::exitCrossWsActionMode()
     m_sendWsModeActive = false;
     m_sendWsTargetWorkspace = 0;
     m_pinTargetWindow = nullptr;
+    if (!m_rhythmStateActive) {
+        m_rhythmOriginWindow = nullptr;
+        m_rhythmOriginSlotIndex = -1;
+        m_rhythmOriginDesktopId.clear();
+    }
     m_pinWsOverlayTexture.reset();
     m_pinWsOverlayCacheKey = -1;
     m_pinWsDialogScreenRect = QRectF();
@@ -242,6 +247,9 @@ void ActiveWindowOutlineEffect::triggerExternalCrossWorkspacePrompt(EffectWindow
 void ActiveWindowOutlineEffect::executeCrossWsAction(int actionType)
 {
     EffectWindow *target = m_crossWsTargetWindow.data();
+    EffectWindow *originWin = (m_crossWsOriginWindow && !m_crossWsOriginWindow->isDeleted())
+        ? m_crossWsOriginWindow.data()
+        : resolveOriginWindowForTiling();
     const int currentWs = m_crossWsCurrentWorkspace;
     const int targetWs = m_crossWsTargetWorkspace;
     m_crossWsOriginWindow = nullptr;
@@ -280,7 +288,7 @@ void ActiveWindowOutlineEffect::executeCrossWsAction(int actionType)
         }
         cancelJumpMode();
         if (m_tilingActive) {
-            performTilingSwap(target);
+            performTilingSwap(target, originWin);
         } else {
             effects->activateWindow(target);
         }
@@ -319,7 +327,7 @@ void ActiveWindowOutlineEffect::executeCrossWsAction(int actionType)
         }
         cancelJumpMode();
         if (m_tilingActive) {
-            performTilingSwap(target);
+            performTilingSwap(target, originWin);
         } else {
             effects->activateWindow(target);
         }
@@ -354,8 +362,23 @@ bool ActiveWindowOutlineEffect::isCrossWorkspaceTarget(EffectWindow *target) con
     return false;
 }
 
+EffectWindow *ActiveWindowOutlineEffect::resolveOriginWindowForTiling() const
+{
+    if (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted()) {
+        return m_hudCandidateWindow.data();
+    }
+    if (m_hudOriginWindow && !m_hudOriginWindow->isDeleted()) {
+        return m_hudOriginWindow.data();
+    }
+    if (m_activeWindow && !m_activeWindow->isDeleted()) {
+        return m_activeWindow;
+    }
+    return effects ? effects->activeWindow() : nullptr;
+}
+
 void ActiveWindowOutlineEffect::armRhythmState(EffectWindow *target, int originWs, int targetWs, int key, QChar keyChar)
 {
+    EffectWindow *originWin = resolveOriginWindowForTiling();
     m_rhythmStateActive = true;
     m_rhythmTapCount = 1;
     m_rhythmKey = key;
@@ -363,6 +386,9 @@ void ActiveWindowOutlineEffect::armRhythmState(EffectWindow *target, int originW
     m_rhythmOriginWorkspace = originWs;
     m_rhythmTargetWorkspace = targetWs;
     m_rhythmTargetWindow = target;
+    m_rhythmOriginWindow = originWin;
+    m_rhythmOriginSlotIndex = (m_tilingActive && originWin) ? findTileSlotIndexForWindow(originWin) : -1;
+    m_rhythmOriginDesktopId = (effects && effects->currentDesktop()) ? effects->currentDesktop()->id() : QString();
     m_rhythmHoldTriggered = false;
 
     if (!m_rhythmWindowTimer) {
@@ -407,6 +433,9 @@ void ActiveWindowOutlineEffect::disarmRhythmState()
     m_rhythmKey = 0;
     m_rhythmChar = QChar();
     m_rhythmTargetWindow = nullptr;
+    m_rhythmOriginWindow = nullptr;
+    m_rhythmOriginSlotIndex = -1;
+    m_rhythmOriginDesktopId.clear();
     if (m_rhythmWindowTimer) {
         m_rhythmWindowTimer->stop();
     }
@@ -476,11 +505,20 @@ void ActiveWindowOutlineEffect::enterSendWsSelectionMode(EffectWindow *target)
     }
 }
 
-void ActiveWindowOutlineEffect::moveWindowToWorkspace(EffectWindow *w, int wsIndex)
+void ActiveWindowOutlineEffect::moveWindowToWorkspace(EffectWindow *w, int wsIndex,
+                                                      EffectWindow *preferredSlotWindow,
+                                                      int preferredSlotIndex)
 {
     if (!w || w->isDeleted()) {
         return;
     }
+    EffectWindow *resolvedSlotWin = (preferredSlotWindow && !preferredSlotWindow->isDeleted())
+        ? preferredSlotWindow
+        : resolveOriginWindowForTiling();
+    const int resolvedSlotIdx = (preferredSlotIndex >= 0)
+        ? preferredSlotIndex
+        : ((m_tilingActive && resolvedSlotWin) ? findTileSlotIndexForWindow(resolvedSlotWin) : -1);
+
     if (m_pinnedWindows.contains(w)) {
         unpinWindow(w, wsIndex);
     } else {
@@ -493,6 +531,9 @@ void ActiveWindowOutlineEffect::moveWindowToWorkspace(EffectWindow *w, int wsInd
             }
         } else if (wsIndex == 0) {
             addWindowToWorkspace(w, 0);
+            if (m_activeHudView != 0) {
+                switchToWorkspaceView(0);
+            }
         }
         if (effects && effects->currentDesktop()) {
             effects->windowToDesktops(w, {effects->currentDesktop()});
@@ -505,7 +546,7 @@ void ActiveWindowOutlineEffect::moveWindowToWorkspace(EffectWindow *w, int wsInd
     }
     cancelJumpMode();
     if (m_tilingActive) {
-        performTilingSwap(w);
+        performTilingSwap(w, resolvedSlotWin, resolvedSlotIdx);
     } else {
         effects->activateWindow(w);
     }
@@ -738,6 +779,11 @@ void ActiveWindowOutlineEffect::exitPinWsSelectionMode()
     m_sendWsModeActive = false;
     m_sendWsTargetWorkspace = 0;
     m_pinTargetWindow = nullptr;
+    if (!m_rhythmStateActive) {
+        m_rhythmOriginWindow = nullptr;
+        m_rhythmOriginSlotIndex = -1;
+        m_rhythmOriginDesktopId.clear();
+    }
     m_pinWsOverlayTexture.reset();
     m_pinWsOverlayCacheKey = -1;
     m_hudHintBarTexture.reset();
@@ -1316,6 +1362,11 @@ void ActiveWindowOutlineEffect::slotTriggerJumpMode()
     m_sendWsModeActive = false;
     m_sendWsTargetWorkspace = 0;
     m_pinTargetWindow = nullptr;
+    if (!m_rhythmStateActive) {
+        m_rhythmOriginWindow = nullptr;
+        m_rhythmOriginSlotIndex = -1;
+        m_rhythmOriginDesktopId.clear();
+    }
     m_pinWsOverlayTexture.reset();
     m_pinWsOverlayCacheKey = -1;
     m_pinWsDialogScreenRect = QRectF();
@@ -1486,6 +1537,11 @@ void ActiveWindowOutlineEffect::cancelJumpMode(int keyToRelease)
     m_sendWsModeActive = false;
     m_sendWsTargetWorkspace = 0;
     m_pinTargetWindow = nullptr;
+    if (!m_rhythmStateActive) {
+        m_rhythmOriginWindow = nullptr;
+        m_rhythmOriginSlotIndex = -1;
+        m_rhythmOriginDesktopId.clear();
+    }
     m_pinWsOverlayTexture.reset();
     m_pinWsOverlayCacheKey = -1;
     m_pinWsDialogScreenRect = QRectF();
@@ -1564,6 +1620,9 @@ void ActiveWindowOutlineEffect::activateJumpTargetWindow(EffectWindow *target, i
         return;
     }
 
+    EffectWindow *originSlotWin = resolveOriginWindowForTiling();
+    const int originSlotIdx = (m_tilingActive && originSlotWin) ? findTileSlotIndexForWindow(originSlotWin) : -1;
+
     cancelJumpMode(keyToPass);
     m_expectedJumpTarget = target;
     if (m_expectedJumpTargetTimer) {
@@ -1587,7 +1646,7 @@ void ActiveWindowOutlineEffect::activateJumpTargetWindow(EffectWindow *target, i
         target->setMinimized(false);
     }
     if (m_tilingActive) {
-        performTilingSwap(target);
+        performTilingSwap(target, originSlotWin, originSlotIdx);
     } else {
         effects->activateWindow(target);
     }
@@ -1706,7 +1765,8 @@ void ActiveWindowOutlineEffect::windowInputMouseEvent(QEvent *e)
                     if (hasOriginRow && !m_pinWsRowScreenRects.isEmpty() && m_pinWsRowScreenRects[0].contains(pos)) {
                         // Previous workspace
                         if (m_pinTargetWindow && !m_pinTargetWindow->isDeleted()) {
-                            moveWindowToWorkspace(m_pinTargetWindow.data(), m_rhythmOriginWorkspace);
+                            moveWindowToWorkspace(m_pinTargetWindow.data(), m_rhythmOriginWorkspace,
+                                                  m_rhythmOriginWindow.data(), m_rhythmOriginSlotIndex);
                         }
                         exitPinWsSelectionMode();
                         return;
@@ -2038,13 +2098,39 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
                 if (m_rhythmTapCount == 2) {
                     // Tap 2: PULL-BACK / BRING TO CURRENT!
                     EffectWindow *w = m_rhythmTargetWindow.data();
+                    EffectWindow *originSlotWin = m_rhythmOriginWindow.data();
+                    const int originSlotIdx = m_rhythmOriginSlotIndex;
+                    const QString originDeskId = m_rhythmOriginDesktopId;
                     if (w && !w->isDeleted()) {
-                        if (m_rhythmOriginWorkspace != m_rhythmTargetWorkspace && m_rhythmOriginWorkspace > 0) {
-                            moveWindowToWorkspace(w, m_rhythmOriginWorkspace);
+                        if (m_rhythmOriginWorkspace != m_rhythmTargetWorkspace && m_rhythmOriginWorkspace >= 0) {
+                            moveWindowToWorkspace(w, m_rhythmOriginWorkspace, originSlotWin, originSlotIdx);
                             playThemedSound(OutlineSound::SoundEffect::Stash);
-                        } else if (effects && effects->currentDesktop() && !w->isOnCurrentDesktop()) {
-                            effects->windowToDesktops(w, {effects->currentDesktop()});
-                            playThemedSound(OutlineSound::SoundEffect::Stash);
+                        } else {
+                            VirtualDesktop *originDesk = (!originDeskId.isEmpty() && VirtualDesktopManager::self())
+                                ? VirtualDesktopManager::self()->desktopForId(originDeskId)
+                                : nullptr;
+                            if (originDesk && effects && effects->currentDesktop() != originDesk) {
+                                effects->windowToDesktops(w, {originDesk});
+                                effects->setCurrentDesktop(originDesk);
+                                m_workspaceMinimizedWindows.remove(w);
+                                m_stashedWindows.remove(w);
+                                if (w->isMinimized()) {
+                                    w->setMinimized(false);
+                                }
+                                if (m_tilingActive) {
+                                    performTilingSwap(w, originSlotWin, originSlotIdx);
+                                } else {
+                                    effects->activateWindow(w);
+                                }
+                                warpCursorToWindow(w);
+                                playThemedSound(OutlineSound::SoundEffect::Stash);
+                            } else if (effects && effects->currentDesktop() && !w->isOnCurrentDesktop()) {
+                                effects->windowToDesktops(w, {effects->currentDesktop()});
+                                if (m_tilingActive) {
+                                    performTilingSwap(w, originSlotWin, originSlotIdx);
+                                }
+                                playThemedSound(OutlineSound::SoundEffect::Stash);
+                            }
                         }
                     }
                     if (m_rhythmWindowTimer) {
@@ -2255,7 +2341,9 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         // 4. Confirm Send to Selected Workspace (Enter or Space):
         if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Space) {
             if (m_pinTargetWindow && !m_pinTargetWindow->isDeleted()) {
-                moveWindowToWorkspace(m_pinTargetWindow.data(), m_sendWsTargetWorkspace);
+                EffectWindow *prefWin = (m_sendWsTargetWorkspace == m_rhythmOriginWorkspace) ? m_rhythmOriginWindow.data() : nullptr;
+                const int prefSlot = (m_sendWsTargetWorkspace == m_rhythmOriginWorkspace) ? m_rhythmOriginSlotIndex : -1;
+                moveWindowToWorkspace(m_pinTargetWindow.data(), m_sendWsTargetWorkspace, prefWin, prefSlot);
                 playThemedSound(OutlineSound::SoundEffect::Stash);
             }
             cancelJumpMode();
@@ -2337,7 +2425,8 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
             if (e->key() == Qt::Key_M || e->key() == Qt::Key_0 || e->key() == Qt::Key_P
                 || (!text.isEmpty() && (text.at(0).toUpper() == QLatin1Char('M') || text.at(0) == QLatin1Char('0') || text.at(0).toUpper() == QLatin1Char('P')))) {
                 if (m_pinTargetWindow && !m_pinTargetWindow->isDeleted()) {
-                    moveWindowToWorkspace(m_pinTargetWindow.data(), m_rhythmOriginWorkspace);
+                    moveWindowToWorkspace(m_pinTargetWindow.data(), m_rhythmOriginWorkspace,
+                                          m_rhythmOriginWindow.data(), m_rhythmOriginSlotIndex);
                 }
                 exitPinWsSelectionMode();
                 return;

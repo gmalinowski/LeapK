@@ -323,9 +323,12 @@ private:
     bool isCrossWorkspaceTarget(EffectWindow *target) const;
     bool handleSuperJumpCrossWorkspaceSelection(EffectWindow *target, int keyToPass = 0, QChar keyChar = QChar());
     void enterSendWsSelectionMode(EffectWindow *target);
-    void moveWindowToWorkspace(EffectWindow *w, int wsIndex);
+    void moveWindowToWorkspace(EffectWindow *w, int wsIndex,
+                               EffectWindow *preferredSlotWindow = nullptr,
+                               int preferredSlotIndex = -1);
     void armRhythmState(EffectWindow *target, int originWs, int targetWs, int key, QChar keyChar = QChar());
     void disarmRhythmState();
+    EffectWindow *resolveOriginWindowForTiling() const;
     void renderHudCrossWsActionOverlay(const RenderTarget &renderTarget, const RenderViewport &viewport);
     void enterPinWsSelectionMode(EffectWindow *target);
     void exitPinWsSelectionMode();
@@ -449,7 +452,9 @@ private:
     void syncActiveTilingSlotsToKdeTiles();
     bool isWindowInTileSlot(EffectWindow *w) const;
     int findTileSlotIndexForWindow(EffectWindow *w) const;
-    void performTilingSwap(EffectWindow *target);
+    void performTilingSwap(EffectWindow *target,
+                           EffectWindow *preferredSlotWindow = nullptr,
+                           int preferredSlotIndex = -1);
     void ensureTilingNoMinSizeRule();
     void slotToggleTilingEditMode();
     void enterTilingEditMode();
@@ -753,6 +758,9 @@ private:
     int m_rhythmOriginWorkspace = 0;
     int m_rhythmTargetWorkspace = 0;
     QPointer<EffectWindow> m_rhythmTargetWindow;
+    QPointer<EffectWindow> m_rhythmOriginWindow;
+    int m_rhythmOriginSlotIndex = -1;
+    QString m_rhythmOriginDesktopId;
     QTimer *m_rhythmWindowTimer = nullptr;
     QTimer *m_rhythmHoldTimer = nullptr;
     bool m_rhythmHoldTriggered = false;
