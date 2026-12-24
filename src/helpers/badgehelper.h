@@ -1835,7 +1835,6 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setRenderHint(QPainter::TextAntialiasing, true);
-    p.setRenderHint(QPainter::TextAntialiasing, true);
 
     const QString &cardShape = cfg.activeTheme.hudCard.shape;
     const int cardChamfer = cfg.activeTheme.resolveInt(QString::number(cfg.activeTheme.hudCard.chamferSize), 6);
@@ -2066,7 +2065,7 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
         QPainterPath cPath;
         cPath.addRoundedRect(containerRect, thumbRadius, thumbRadius);
         p.save();
-        p.setClipPath(cPath.intersected(bgPath));
+        p.setClipPath((padX >= 2 && padY >= 2) ? cPath : cPath.intersected(bgPath));
         p.fillPath(cPath, QColor(0, 0, 0, 70));
 
         // Center thumbnail within container preserving aspect ratio
@@ -2075,7 +2074,7 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
         const QRectF thumbRect(thumbX, thumbY, thumbW, thumbH);
         QPainterPath tPath;
         tPath.addRoundedRect(thumbRect, thumbRadius, thumbRadius);
-        p.setClipPath(tPath.intersected(bgPath));
+        p.setClipPath((padX >= 2 && padY >= 2) ? tPath : tPath.intersected(bgPath));
         if (isStashed) {
             p.setOpacity(0.65);
         }
@@ -2106,7 +2105,7 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
             QPainterPath tPath;
             tPath.addRoundedRect(thumbRect, thumbRadius, thumbRadius);
             p.save();
-            p.setClipPath(tPath.intersected(bgPath));
+            p.setClipPath((padY >= 2) ? tPath : tPath.intersected(bgPath));
             if (isStashed) {
                 p.setOpacity(0.65);
             }
@@ -2587,6 +2586,54 @@ inline QImage renderHudElevationShadow(const QSizeF &cardSize, qreal scale, qrea
         p.setBrush(QColor(0, 0, 0, pass.alpha));
         p.drawRoundedRect(sRect, r + pass.expand, r + pass.expand);
     }
+
+    p.end();
+    return img;
+}
+
+inline QImage renderHudCardHighlightOverlay(const QSizeF &cardSize,
+                                            const BadgeConfig &cfg,
+                                            qreal scale)
+{
+    const int pillW = qMax(1, qRound(cardSize.width() * scale));
+    const int pillH = qMax(1, qRound(cardSize.height() * scale));
+    QImage img(pillW, pillH, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const QString &cardShape = cfg.activeTheme.hudCard.shape;
+    const int cardChamfer = cfg.activeTheme.resolveInt(QString::number(cfg.activeTheme.hudCard.chamferSize), 6);
+    const qreal cornerRadius = (cardShape == QStringLiteral("sharp"))
+        ? 0.0
+        : ((cfg.activeTheme.hudCard.cornerRadius > 0)
+            ? (cfg.activeTheme.hudCard.cornerRadius * 1.3 * scale)
+            : ((cfg.cornerRadius == 0) ? 0.0 : qMax(1.0, cfg.cornerRadius * 1.3 * scale)));
+    const qreal penInset = 1.5 * scale;
+    const QRectF pillRect(penInset, penInset, qMax(1.0, pillW - 2.0 * penInset), qMax(1.0, pillH - 2.0 * penInset));
+    QPainterPath bgPath;
+    addThemedShapePath(bgPath, pillRect, cardShape, cornerRadius, cardChamfer * scale);
+
+    QColor borderColor = cfg.activeTheme.resolveColor(
+        cfg.activeTheme.hudCard.borderActive,
+        cfg.activeTheme.resolveColor(QStringLiteral("$borderColor"), QColor(0, 195, 255)));
+    if (!borderColor.isValid()) {
+        borderColor = QColor(0, 210, 255);
+    }
+    borderColor.setAlpha(255);
+
+    // Inner bevel + bold active border (transparent interior keeps thumbnail razor-sharp)
+    QPainterPath innerBevel;
+    const qreal bInset = 2.0 * scale;
+    const QRectF innerRect = pillRect.adjusted(bInset, bInset, -bInset, -bInset);
+    addThemedShapePath(innerBevel, innerRect, cardShape, qMax(0.0, cornerRadius - bInset), qMax(0.0, (cardChamfer - 2) * scale));
+    p.setPen(QPen(QColor(255, 255, 255, 110), 1.2 * scale));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(innerBevel);
+
+    p.setPen(QPen(borderColor, 3.5 * scale));
+    p.drawPath(bgPath);
 
     p.end();
     return img;

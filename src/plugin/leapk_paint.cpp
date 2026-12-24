@@ -42,12 +42,17 @@ void ActiveWindowOutlineEffect::paintWindow(const RenderTarget &renderTarget,
             const qint64 throttleInterval = !activelyShowingThumbs ? 2500 : (m_badgeLivePreviews ? 33 : 1000);
             if (!m_thumbnailCache.contains(w) || (now - lastCapture >= throttleInterval)) {
                 if (isEligibleOutlineWindow(w) && !isWindowObscured(w)) {
-                    const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
-                    const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
-                    const QSize targetSize(qMax(cfg.windowThumbnailWidth, effHudW) * 2,
-                                           qMax(cfg.windowThumbnailHeight, effHudH) * 2);
-                    captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
-                    m_lastCaptureTimestamp[w] = now;
+                    if (m_frameThumbnailCaptures < 2) {
+                        const qreal capScale = qBound<qreal>(1.0, viewport.scale() * 1.25, 2.0);
+                        const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
+                        const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
+                        const QSize targetSize(qRound(qMax(cfg.windowThumbnailWidth, effHudW) * capScale),
+                                               qRound(qMax(cfg.windowThumbnailHeight, effHudH) * capScale));
+                        captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
+                        m_lastCaptureTimestamp[w] = now;
+                    } else if (!m_thumbnailCache.contains(w)) {
+                        m_needsMoreThumbCaptures = true;
+                    }
                 }
             }
         }
@@ -91,12 +96,17 @@ void ActiveWindowOutlineEffect::drawWindow(const RenderTarget &renderTarget,
             const qint64 throttleInterval = !activelyShowingThumbs ? 2500 : (m_badgeLivePreviews ? 33 : 1000);
             if (!m_thumbnailCache.contains(w) || (now - lastCapture >= throttleInterval)) {
                 if (isEligibleOutlineWindow(w) && !isWindowObscured(w)) {
-                    const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
-                    const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
-                    const QSize targetSize(qMax(cfg.windowThumbnailWidth, effHudW) * 2,
-                                           qMax(cfg.windowThumbnailHeight, effHudH) * 2);
-                    captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
-                    m_lastCaptureTimestamp[w] = now;
+                    if (m_frameThumbnailCaptures < 2) {
+                        const qreal capScale = qBound<qreal>(1.0, viewport.scale() * 1.25, 2.0);
+                        const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, cfg.hudThumbnailWidth * 2) : cfg.hudThumbnailWidth;
+                        const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, cfg.hudThumbnailHeight * 2) : cfg.hudThumbnailHeight;
+                        const QSize targetSize(qRound(qMax(cfg.windowThumbnailWidth, effHudW) * capScale),
+                                               qRound(qMax(cfg.windowThumbnailHeight, effHudH) * capScale));
+                        captureWindowThumbnail(w, renderTarget, viewport, targetSize, /*forceBlit=*/false);
+                        m_lastCaptureTimestamp[w] = now;
+                    } else if (!m_thumbnailCache.contains(w)) {
+                        m_needsMoreThumbCaptures = true;
+                    }
                 }
             }
         }
@@ -142,6 +152,7 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
         }
         m_thumbnailCache[target] = thumb;
         m_thumbnailRevision[target] = m_thumbnailRevision.value(target, 0) + 1;
+        ++m_frameThumbnailCaptures;
         if (updateTimestamp) {
             m_lastCaptureTimestamp[target] = now;
         }
@@ -370,6 +381,8 @@ QImage ActiveWindowOutlineEffect::captureWindowThumbnail(EffectWindow *target,
     p.end();
     m_thumbnailCache[target] = fallback;
     m_thumbnailRevision[target] = m_thumbnailRevision.value(target, 0) + 1;
+    m_lastCaptureTimestamp[target] = now;
+    ++m_frameThumbnailCaptures;
     return fallback;
 }
 
@@ -392,6 +405,8 @@ QRectF ActiveWindowOutlineEffect::expandedGeometryFor(EffectWindow *w) const
 void ActiveWindowOutlineEffect::prepareScreenPaint(ScreenPrePaintData &data)
 {
     ++m_paintFrameId;
+    m_frameThumbnailCaptures = 0;
+    m_needsMoreThumbCaptures = false;
 #ifndef ACTIVE_WINDOW_OUTLINE_LEGACY_PAINT_TYPES
     m_sceneView = qobject_cast<SceneView *>(data.view);
 #endif
@@ -710,10 +725,15 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
         if (m_activeWindow && m_activeWindow->isOnCurrentDesktop()
             && !m_activeWindow->isMinimized() && m_activeWindow->isVisible() && !m_activeWindow->isDeleted()
             && (!m_thumbnailCache.contains(m_activeWindow) || (nowMs - lastCapture >= throttleInterval))) {
-            const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, activeBadgeCfg.hudThumbnailWidth * 2) : activeBadgeCfg.hudThumbnailWidth;
-            const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, activeBadgeCfg.hudThumbnailHeight * 2) : activeBadgeCfg.hudThumbnailHeight;
-            captureWindowThumbnail(m_activeWindow, renderTarget, viewport,
-                                   QSize(effHudW * 2, effHudH * 2));
+            if (m_frameThumbnailCaptures < 2) {
+                const qreal capScale = qBound<qreal>(1.0, viewport.scale() * 1.25, 2.0);
+                const int effHudW = (m_hudThumbnailMode == 1) ? qMax(180, activeBadgeCfg.hudThumbnailWidth * 2) : activeBadgeCfg.hudThumbnailWidth;
+                const int effHudH = (m_hudThumbnailMode == 1) ? qMax(110, activeBadgeCfg.hudThumbnailHeight * 2) : activeBadgeCfg.hudThumbnailHeight;
+                captureWindowThumbnail(m_activeWindow, renderTarget, viewport,
+                                       QSize(qRound(effHudW * capScale), qRound(effHudH * capScale)));
+            } else if (!m_thumbnailCache.contains(m_activeWindow)) {
+                m_needsMoreThumbCaptures = true;
+            }
         }
     }
 
@@ -1525,7 +1545,7 @@ void ActiveWindowOutlineEffect::postPaintScreen()
     const bool livePreviewRepaint = m_badgeLivePreviews && wantThumbnail && (showContinuousBadges || (m_outlineEnabled && m_jumpMode) || m_badgePreviewActive);
 
     const bool animating = isAnimationActive();
-    if (animating || scheduleFinalSettle || livePreviewRepaint) {
+    if (animating || scheduleFinalSettle || livePreviewRepaint || m_needsMoreThumbCaptures) {
         if (m_jumpMode || m_badgePreviewActive || m_tilingEditModeActive || livePreviewRepaint) {
             effects->addRepaintFull();
         } else {

@@ -28,6 +28,8 @@ inline quint64 hashRect64(quint64 h, const QRectF &r)
 void ActiveWindowOutlineEffect::clearHudRenderCaches() const
 {
     m_hudCardTextureCache.clear();
+    m_hudSelectionHighlightCache.clear();
+    m_hudPillSizeCache.clear();
     m_hudShadowTextureCache.clear();
     m_hudMarkerTextureCache.clear();
     m_hudDividerTextureCache.clear();
@@ -2106,10 +2108,39 @@ QList<QRectF> ActiveWindowOutlineEffect::computeHudPillRects(
         const bool isPinned = isWindowPinned(target);
         const bool isPlayingAudio = m_audioTracker.isWindowPlaying(target->pid(), target->caption(), target->windowClass());
 
-        const QSizeF sz = OutlineBadge::computeHudPillSize(effCfg, loc, caption, badgeSize, scale,
-                                                           customLabel, hasIcon, hasThumb, thumbSize,
-                                                           recentKey, isRecent, 0, isStashed, isPinned, isPlayingAudio);
-        pillSizes.append(sz);
+        const quint64 cfgThemeHash = static_cast<quint64>(qHash(effCfg.activeThemeId))
+            ^ (static_cast<quint64>(qHash(effCfg.activeThemeParamsJson)) << 1);
+        quint64 szKey = 0x517cc1b727220a95ULL;
+        mixHash64(szKey, static_cast<quint64>(reinterpret_cast<quintptr>(target)));
+        mixHash64(szKey, static_cast<quint64>(qHash(loc)));
+        mixHash64(szKey, static_cast<quint64>(qHash(caption)));
+        mixHash64(szKey, static_cast<quint64>(qHash(customLabel)));
+        mixHash64(szKey, static_cast<quint64>(qHash(recentKey)));
+        mixHash64(szKey, static_cast<quint64>(badgeSize));
+        mixHash64(szKey, static_cast<quint64>(qRound(scale * 100.0)));
+        mixHash64(szKey, static_cast<quint64>(m_hudThumbnailMode & 3));
+        mixHash64(szKey, (hasIcon ? 1ULL : 0ULL) | (hasThumb ? 2ULL : 0ULL)
+            | (isRecent ? 4ULL : 0ULL) | (isStashed ? 8ULL : 0ULL)
+            | (isPinned ? 16ULL : 0ULL) | (isPlayingAudio ? 32ULL : 0ULL)
+            | (effCfg.hudCardUniformWidth ? 64ULL : 0ULL) | (m_badgePreviewActive ? 128ULL : 0ULL));
+        mixHash64(szKey, static_cast<quint64>(effCfg.hudThumbnailWidth) | (static_cast<quint64>(effCfg.hudThumbnailHeight) << 16));
+        mixHash64(szKey, static_cast<quint64>(effCfg.hudIconSize) | (static_cast<quint64>(effCfg.hudPosition) << 16));
+        mixHash64(szKey, static_cast<quint64>(thumbSize.width()) | (static_cast<quint64>(thumbSize.height()) << 16));
+        mixHash64(szKey, cfgThemeHash);
+
+        auto szIt = m_hudPillSizeCache.constFind(szKey);
+        if (szIt != m_hudPillSizeCache.constEnd()) {
+            pillSizes.append(szIt.value());
+        } else {
+            const QSizeF sz = OutlineBadge::computeHudPillSize(effCfg, loc, caption, badgeSize, scale,
+                                                               customLabel, hasIcon, hasThumb, thumbSize,
+                                                               recentKey, isRecent, 0, isStashed, isPinned, isPlayingAudio);
+            if (m_hudPillSizeCache.size() >= 192) {
+                m_hudPillSizeCache.clear();
+            }
+            m_hudPillSizeCache.insert(szKey, sz);
+            pillSizes.append(sz);
+        }
     }
 
     const int hudPos = m_badgePreviewActive ? m_previewBadgeHudPosition : m_badgeHudPosition;
@@ -2461,13 +2492,22 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         const bool showThumbOnHud = effCfg.hudShowThumbnail;
         if (showThumbOnHud) {
             const qint64 lastCap = m_lastCaptureTimestamp.value(target, 0);
-            if (!m_thumbnailCache.contains(target) || (!midHudAnim && (nowMs - lastCap >= thumbInterval))) {
-                captureWindowThumbnail(target, renderTarget, viewport, QSize(effCfg.hudThumbnailWidth * 2, effCfg.hudThumbnailHeight * 2));
+            const bool hasThumbCached = m_thumbnailCache.contains(target);
+            const bool wantsCapture = !hasThumbCached || (!midHudAnim && (nowMs - lastCap >= thumbInterval));
+            if (wantsCapture) {
+                if (!midHudAnim && m_frameThumbnailCaptures < 2) {
+                    const qreal capScale = qBound<qreal>(1.0, scale * 1.25, 2.0);
+                    captureWindowThumbnail(target, renderTarget, viewport,
+                                           QSize(qRound(effCfg.hudThumbnailWidth * capScale), qRound(effCfg.hudThumbnailHeight * capScale)));
+                } else if (!hasThumbCached) {
+                    m_needsMoreThumbCaptures = true;
+                }
             }
         }
 
-        const bool isSelected = m_searchModeActive ? (i == m_searchSelectedIndex) : (i == activeDockIndex);
-
+        // Card texture itself is rendered in neutral (non-selected) state so switching selection
+        // across thumbnail cards hits m_hudCardTextureCache 100% with zero CPU QPainter rebuilds.
+        // Active highlight border & inner bevel are composited separately on GPU with easeOut alpha.
         quint64 cardKey = 0xcbf29ce484222325ULL;
         mixHash64(cardKey, static_cast<quint64>(reinterpret_cast<quintptr>(target)));
         mixHash64(cardKey, static_cast<quint64>(letter.unicode()));
@@ -2482,7 +2522,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         mixHash64(cardKey, static_cast<quint64>(groupCount));
         mixHash64(cardKey, static_cast<quint64>(m_hudThumbnailMode & 3));
         mixHash64(cardKey, (isMarked ? 1ULL : 0ULL) | (isRecent ? 2ULL : 0ULL) | (isStashed ? 4ULL : 0ULL)
-            | (isPinned ? 8ULL : 0ULL) | (isPlayingAudio ? 16ULL : 0ULL) | (isSelected ? 32ULL : 0ULL)
+            | (isPinned ? 8ULL : 0ULL) | (isPlayingAudio ? 16ULL : 0ULL)
             | (showIconOnHud ? 64ULL : 0ULL) | (showThumbOnHud ? 128ULL : 0ULL)
             | (effCfg.hudCardUniformWidth ? 256ULL : 0ULL) | (m_badgePreviewActive ? 512ULL : 0ULL));
         mixHash64(cardKey, static_cast<quint64>(effCfg.hudThumbnailWidth) | (static_cast<quint64>(effCfg.hudThumbnailHeight) << 16));
@@ -2500,7 +2540,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         const QImage thumbnail = showThumbOnHud ? m_thumbnailCache.value(target) : QImage();
 
         const QImage img = OutlineBadge::renderOffscreenTargetPill(effCfg, letter, bgCol, textCol, loc, caption, badgeSize, scale, customLabel,
-                                                                   icon, thumbnail, isMarked, recentKey, isRecent, groupCount, isStashed, isPinned, isPlayingAudio, isSelected);
+                                                                   icon, thumbnail, isMarked, recentKey, isRecent, groupCount, isStashed, isPinned, isPlayingAudio, false);
         auto uploaded = GLTexture::upload(img);
         if (!uploaded) {
             continue;
@@ -2918,6 +2958,60 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         item.texture->unbind();
     };
 
+    auto drawSelectionHighlight = [&](int idx, float alpha) {
+        if (alpha <= 0.005f || idx < 0 || idx >= pills.size()) {
+            return;
+        }
+        const QRectF baseRect = rects.at(idx);
+        const QRectF &rect = finalCardRects.at(idx);
+
+        quint64 hlKey = 0x9e3779b97f4a7c15ULL;
+        mixHash64(hlKey, static_cast<quint64>(qRound(baseRect.width() * 10.0)));
+        mixHash64(hlKey, static_cast<quint64>(qRound(baseRect.height() * 10.0)));
+        mixHash64(hlKey, static_cast<quint64>(qRound(scale * 100.0)));
+        mixHash64(hlKey, static_cast<quint64>(hudCfg.cornerRadius));
+        mixHash64(hlKey, cfgThemeHash);
+
+        std::shared_ptr<GLTexture> hlTex = m_hudSelectionHighlightCache.value(hlKey);
+        if (!hlTex || hlTex->isNull()) {
+            const QImage hlImg = OutlineBadge::renderHudCardHighlightOverlay(baseRect.size(), hudCfg, scale);
+            auto uploaded = GLTexture::upload(hlImg);
+            if (!uploaded) {
+                return;
+            }
+            uploaded->setFilter(GL_LINEAR);
+            uploaded->setWrapMode(GL_CLAMP_TO_EDGE);
+            hlTex = std::shared_ptr<GLTexture>(uploaded.release());
+            if (m_hudSelectionHighlightCache.size() >= 128) {
+                m_hudSelectionHighlightCache.clear();
+            }
+            m_hudSelectionHighlightCache.insert(hlKey, hlTex);
+        }
+
+        const float x0 = rect.left() * scale;
+        const float y0 = rect.top() * scale;
+        const float x1 = rect.right() * scale;
+        const float y1 = rect.bottom() * scale;
+
+        const std::array<GLVertex2D, 6> verts = {{
+            {QVector2D(x0, y0), QVector2D(0.0f, 0.0f)},
+            {QVector2D(x1, y0), QVector2D(1.0f, 0.0f)},
+            {QVector2D(x0, y1), QVector2D(0.0f, 1.0f)},
+            {QVector2D(x1, y0), QVector2D(1.0f, 0.0f)},
+            {QVector2D(x1, y1), QVector2D(1.0f, 1.0f)},
+            {QVector2D(x0, y1), QVector2D(0.0f, 1.0f)},
+        }};
+
+        auto vbo = GLVertexBuffer::streamingBuffer();
+        vbo->setVertices(verts);
+
+        shader->setUniform(GLShader::Vec4Uniform::ModulationConstant, QVector4D(alpha, alpha, alpha, alpha));
+        shader->setUniform(GLShader::Mat4Uniform::TextureMatrix, hlTex->matrix(NormalizedCoordinates));
+        hlTex->bind();
+        vbo->render(GL_TRIANGLES);
+        hlTex->unbind();
+    };
+
     // Pass 1: Draw non-active, non-animating cards
     for (int i = 0; i < pills.size(); ++i) {
         if (i == activePillIdx) continue;
@@ -2929,12 +3023,14 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
     if (isAnimActive && prevPillIdx >= 0 && prevPillIdx < pills.size() && prevPillIdx != activePillIdx) {
         drawElevationShadow(prevPillIdx, float(1.0 - easeOut));
         drawCardQuad(prevPillIdx);
+        drawSelectionHighlight(prevPillIdx, float(1.0 - easeOut));
     }
 
     // Pass 3: Draw active card (elevated with 3D drop shadow)
     if (activePillIdx >= 0 && activePillIdx < pills.size()) {
         drawElevationShadow(activePillIdx, isAnimActive ? float(easeOut) : 1.0f);
         drawCardQuad(activePillIdx);
+        drawSelectionHighlight(activePillIdx, isAnimActive ? float(easeOut) : 1.0f);
     }
 
     // 2c. Render Audio Shader Outline on top of audio HUD cards (if outline target)

@@ -913,6 +913,8 @@ private:
     // Badge & HUD OpenGL texture caches (GPU-resident across animation frames)
     mutable QMap<quint64, std::shared_ptr<GLTexture>> m_badgeTextureCache;
     mutable QHash<quint64, std::pair<std::shared_ptr<GLTexture>, QSizeF>> m_hudCardTextureCache;
+    mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudSelectionHighlightCache;
+    mutable QHash<quint64, QSizeF> m_hudPillSizeCache;
     mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudShadowTextureCache;
     mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudMarkerTextureCache;
     mutable QHash<quint64, std::shared_ptr<GLTexture>> m_hudDividerTextureCache;
@@ -922,6 +924,8 @@ private:
     mutable std::shared_ptr<GLTexture> m_keyboardOverlayTexture;
     mutable quint64 m_keyboardOverlayCacheKey = 0;
     mutable quint64 m_paintFrameId = 0;
+    mutable int m_frameThumbnailCaptures = 0;
+    mutable bool m_needsMoreThumbCaptures = false;
     mutable quint64 m_headerFrameId = 0;
     mutable QSizeF m_cachedHeaderSize;
     mutable quint64 m_assignLettersFrameId = 0;
