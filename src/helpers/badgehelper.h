@@ -3326,11 +3326,13 @@ inline QImage renderGroupContainerFrame(const QSizeF &size,
     return img;
 }
 
-inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int activeView = 0, const QString &customViewName = QString(), const QColor &customViewColor = QColor(), bool isStashMode = false, bool isSuperJump = false, bool isAudioFilter = false, bool isSearchMode = false, qreal maxAllowedWidth = 0.0, int hintsFontSize = 0, const LeapKTheme::Theme &theme = LeapKTheme::Theme(), bool isTilingPresets = false, bool isCloseMode = false, bool isPinMode = false, int candidateCount = 0, bool isCrossWsAction = false, bool isPinWsSelection = false, bool isSendMode = false)
+inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int activeView = 0, const QString &customViewName = QString(), const QColor &customViewColor = QColor(), bool isStashMode = false, bool isSuperJump = false, bool isAudioFilter = false, bool isSearchMode = false, qreal maxAllowedWidth = 0.0, int hintsFontSize = 0, const LeapKTheme::Theme &theme = LeapKTheme::Theme(), bool isTilingPresets = false, bool isCloseMode = false, bool isPinMode = false, int candidateCount = 0, bool isCrossWsAction = false, bool isPinWsSelection = false, bool isSendMode = false, const QString &leaderLabel = QStringLiteral("Meta"), const QString &secondaryModLabel = QStringLiteral("Alt"))
 {
     Q_UNUSED(customViewName);
     Q_UNUSED(customViewColor);
     Q_UNUSED(activeView);
+    const QString effLeader = leaderLabel.isEmpty() ? QStringLiteral("Meta") : leaderLabel;
+    const QString effSecondary = secondaryModLabel.isEmpty() ? QStringLiteral("Alt") : secondaryModLabel;
 
     struct Segment {
         QString key;
@@ -3362,15 +3364,15 @@ inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int ac
     } else if (isCloseMode) {
         segments = {
             {candidateCount == 1 ? QStringLiteral("Enter / Key") : QStringLiteral("Key"), QStringLiteral("Close window"), QColor(231, 76, 60)},
-            {QStringLiteral("Meta+A"), QStringLiteral("All WS + Stash"), QColor(0, 195, 255)},
-            {QStringLiteral("Meta+Q / ␣ / ⌫"), QStringLiteral("Exit Close Mode"), QColor(149, 165, 166)},
+            {QStringLiteral("%1+A").arg(effLeader), QStringLiteral("All WS + Stash"), QColor(0, 195, 255)},
+            {QStringLiteral("%1+Q / ␣ / ⌫").arg(effLeader), QStringLiteral("Exit Close Mode"), QColor(149, 165, 166)},
             {QStringLiteral("Esc / Ctrl+C"), QStringLiteral("Close HUD"), QColor(231, 76, 60)}
         };
     } else if (isPinMode) {
         segments = {
             {candidateCount == 1 ? QStringLiteral("Enter / Key") : QStringLiteral("Key"), QStringLiteral("Toggle pin state"), QColor(245, 166, 35)},
-            {QStringLiteral("Meta+A"), QStringLiteral("All WS + Stash"), QColor(0, 195, 255)},
-            {QStringLiteral("Meta+P / ␣ / ⌫"), QStringLiteral("Exit Pin Mode"), QColor(149, 165, 166)},
+            {QStringLiteral("%1+A").arg(effLeader), QStringLiteral("All WS + Stash"), QColor(0, 195, 255)},
+            {QStringLiteral("%1+P / ␣ / ⌫").arg(effLeader), QStringLiteral("Exit Pin Mode"), QColor(149, 165, 166)},
             {QStringLiteral("Esc / Ctrl+C"), QStringLiteral("Close HUD"), QColor(231, 76, 60)}
         };
     } else if (isTilingPresets) {
@@ -3390,16 +3392,16 @@ inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int ac
             {QStringLiteral("3x Enter"), QStringLiteral("Send to..."), QColor(0, 195, 255)},
             {QStringLiteral("Hold Enter"), QStringLiteral("Pin / Unpin"), QColor(245, 166, 35)},
             {QStringLiteral("Tab / ↑↓←→"), QStringLiteral("Select window"), QColor(52, 152, 219)},
-            {QStringLiteral("Alt+Enter"), QStringLiteral("Pull here"), QColor(46, 204, 113)},
+            {QStringLiteral("%1+Enter").arg(effSecondary), QStringLiteral("Pull here"), QColor(46, 204, 113)},
             {QStringLiteral("Ctrl+Enter"), QStringLiteral("Pin"), QColor(245, 166, 35)},
-            {QStringLiteral("Ctrl+Tab / Alt+S"), QStringLiteral("Scope"), QColor(241, 196, 15)},
+            {QStringLiteral("Ctrl+Tab / %1+S").arg(effSecondary), QStringLiteral("Scope"), QColor(241, 196, 15)},
             {QStringLiteral("Esc"), QStringLiteral("Close"), QColor(231, 76, 60)}
         };
     } else if (isAudioFilter) {
         segments = {
             {candidateCount == 1 ? QStringLiteral("Enter / Key") : QStringLiteral("Key"), QStringLiteral("Jump to audio window"), candidateCount == 1 ? QColor(46, 204, 113) : QColor(255, 107, 107)},
             {QStringLiteral("?"), QStringLiteral("Hints"), QColor(241, 196, 15)},
-            {QStringLiteral("Alt+Key"), QStringLiteral("Pin / Pull / Drop"), QColor(241, 196, 15)},
+            {QStringLiteral("%1+Key").arg(effSecondary), QStringLiteral("Pin / Pull / Drop"), QColor(241, 196, 15)},
             {QStringLiteral("Shift+Key"), QStringLiteral("Close"), QColor(231, 76, 60)},
             {QStringLiteral("␣ / ⌫"), QStringLiteral("Back"), QColor(149, 165, 166)},
             {QStringLiteral("Esc / Ctrl+C"), QStringLiteral("Close HUD"), QColor(231, 76, 60)}
@@ -3411,7 +3413,7 @@ inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int ac
             {QStringLiteral("3x Key"), QStringLiteral("Send to..."), QColor(0, 195, 255)},
             {QStringLiteral("Hold Key"), QStringLiteral("Pin / Unpin"), QColor(245, 166, 35)},
             {QStringLiteral("?"), QStringLiteral("Hints"), QColor(241, 196, 15)},
-            {QStringLiteral("Alt+Key"), QStringLiteral("Pull / Drop here"), QColor(241, 196, 15)},
+            {QStringLiteral("%1+Key").arg(effSecondary), QStringLiteral("Pull / Drop here"), QColor(241, 196, 15)},
             {QStringLiteral("Shift+Key"), QStringLiteral("Close"), QColor(231, 76, 60)},
             {QStringLiteral("Ctrl+Key"), QStringLiteral("Stash"), QColor(46, 204, 113)},
             {QStringLiteral("< / >"), QStringLiteral("Badges"), QColor(52, 152, 219)},
@@ -3436,7 +3438,7 @@ inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int ac
             {QStringLiteral("3x Key"), QStringLiteral("Send to..."), QColor(0, 195, 255)},
             {QStringLiteral("Hold Key"), QStringLiteral("Pin / Unpin"), QColor(245, 166, 35)},
             {QStringLiteral("?"), QStringLiteral("Hints"), QColor(241, 196, 15)},
-            {QStringLiteral("Alt+Key"), QStringLiteral("Pin / Pull / Drop"), QColor(241, 196, 15)},
+            {QStringLiteral("%1+Key").arg(effSecondary), QStringLiteral("Pin / Pull / Drop"), QColor(241, 196, 15)},
             {QStringLiteral("< / >"), QStringLiteral("Badges"), QColor(52, 152, 219)},
             {QStringLiteral("Shift+Key"), QStringLiteral("Close"), QColor(231, 76, 60)},
             {QStringLiteral("Ctrl+Key"), QStringLiteral("Stash"), QColor(46, 204, 113)},
@@ -3449,14 +3451,14 @@ inline QImage renderHudActionHintBar(qreal scale, bool isSubLeap = false, int ac
             {QStringLiteral("2x Key"), QStringLiteral("Pull to Current"), QColor(46, 204, 113)},
             {QStringLiteral("3x Key"), QStringLiteral("Send to..."), QColor(0, 195, 255)},
             {QStringLiteral("Hold Key"), QStringLiteral("Pin / Unpin"), QColor(245, 166, 35)},
-            {QStringLiteral("Hold Meta+␣"), QStringLiteral("Traverse recent"), QColor(46, 204, 113)},
+            {QStringLiteral("Hold %1+␣").arg(effLeader), QStringLiteral("Traverse recent"), QColor(46, 204, 113)},
             {QStringLiteral("/"), QStringLiteral("Search"), QColor(0, 195, 255)},
             {QStringLiteral("?"), QStringLiteral("Hints"), QColor(241, 196, 15)},
-            {QStringLiteral("Alt+Key"), QStringLiteral("Pin / Pull / Drop"), QColor(241, 196, 15)},
+            {QStringLiteral("%1+Key").arg(effSecondary), QStringLiteral("Pin / Pull / Drop"), QColor(241, 196, 15)},
             {QStringLiteral("Shift+Key"), QStringLiteral("Close"), QColor(231, 76, 60)},
             {QStringLiteral("Ctrl+Key"), QStringLiteral("Stash"), QColor(46, 204, 113)},
             {QStringLiteral("Tab"), QStringLiteral("Group"), QColor(155, 89, 182)},
-            {QStringLiteral("Hold Meta"), QStringLiteral("Switch mode"), QColor(0, 195, 255)},
+            {QStringLiteral("Hold %1").arg(effLeader), QStringLiteral("Switch mode"), QColor(0, 195, 255)},
             {QStringLiteral("< / >"), QStringLiteral("Badges"), QColor(52, 152, 219)},
             {QStringLiteral(", / ."), QStringLiteral("Switch"), QColor(52, 152, 219)},
             {QStringLiteral("Esc / ⌫"), QStringLiteral("Close"), QColor(231, 76, 60)}
@@ -3719,9 +3721,13 @@ inline QImage renderHudModeHeader(qreal scale,
                                   int tilingPresetsCount = 0,
                                   QList<QRectF> *outTabLocalRects = nullptr,
                                   bool isCloseMode = false,
-                                  bool isPinMode = false)
+                                  bool isPinMode = false,
+                                  const QString &leaderLabel = QStringLiteral("Meta"),
+                                  const QString &secondaryModLabel = QStringLiteral("Alt"))
 {
     Q_UNUSED(tilingPresetsCount);
+    const QString effLeader = leaderLabel.isEmpty() ? QStringLiteral("Meta") : leaderLabel;
+    const QString effSecondary = secondaryModLabel.isEmpty() ? QStringLiteral("Alt") : secondaryModLabel;
     if (outCloseButtonLocalRect) {
         *outCloseButtonLocalRect = QRectF();
     }
@@ -3736,7 +3742,7 @@ inline QImage renderHudModeHeader(qreal scale,
         const QString leftText = isSuperJump
             ? QStringLiteral("✕ CLOSE MODE [ALL WS + STASH]: Pick window letter to close")
             : QStringLiteral("✕ CLOSE MODE: Pick window letter to close (batch close)");
-        const QString rightText = QStringLiteral("Meta+A : Scope  •  Meta+Q / Space / Esc : Exit");
+        const QString rightText = QStringLiteral("%1+A : Scope  •  %1+Q / Space / Esc : Exit").arg(effLeader);
 
         QFont titleFont(QStringLiteral("sans-serif"));
         titleFont.setPixelSize((navFontSize > 0) ? qRound(navFontSize * scale) : qMax(10, qRound(13.0 * scale)));
@@ -3820,7 +3826,7 @@ inline QImage renderHudModeHeader(qreal scale,
         const QString leftText = isSuperJump
             ? QStringLiteral("📌 PIN MODE [ALL WS + STASH]: Pick window letter to pin / unpin")
             : QStringLiteral("📌 PIN MODE: Pick window letter to pin / unpin across workspaces");
-        const QString rightText = QStringLiteral("Meta+A : Scope  •  Meta+P / Space / Esc : Exit");
+        const QString rightText = QStringLiteral("%1+A : Scope  •  %1+P / Space / Esc : Exit").arg(effLeader);
 
         QFont titleFont(QStringLiteral("sans-serif"));
         titleFont.setPixelSize((navFontSize > 0) ? qRound(navFontSize * scale) : qMax(10, qRound(13.0 * scale)));
@@ -4069,7 +4075,7 @@ inline QImage renderHudModeHeader(qreal scale,
 
     if (isAudioMode) {
         const QString leftText = QStringLiteral("🎵 AUDIO: %1 playing windows  •  Press target letter").arg(audioCount);
-        const QString rightText = QStringLiteral("Meta+U / Esc : Back");
+        const QString rightText = QStringLiteral("%1+U / Esc : Back").arg(effLeader);
 
         QFont titleFont(QStringLiteral("sans-serif"));
         titleFont.setPixelSize((navFontSize > 0) ? qRound(navFontSize * scale) : qMax(10, qRound(13.0 * scale)));
@@ -4150,7 +4156,7 @@ inline QImage renderHudModeHeader(qreal scale,
     }
 
     if (isSuperJump) {
-        const QString leftText = QStringLiteral("⚡ GLOBAL SCOPE: Pick any window to jump • Alt+Key to pull into [%1]").arg(!targetWorkspaceName.isEmpty() ? targetWorkspaceName : QStringLiteral("Workspace"));
+        const QString leftText = QStringLiteral("⚡ GLOBAL SCOPE: Pick any window to jump • %1+Key to pull into [%2]").arg(effSecondary, !targetWorkspaceName.isEmpty() ? targetWorkspaceName : QStringLiteral("Workspace"));
         const QString rightText = QStringLiteral("Backspace : Back");
 
         QFont titleFont(QStringLiteral("sans-serif"));
@@ -4315,7 +4321,7 @@ inline QImage renderHudModeHeader(qreal scale,
 
     if (isTilingPresets) {
         const QString leftText = QStringLiteral("▤ TILING: Select [A–Z] • [K] KDE Custom • [Ctrl+S] Save • [Ctrl+E] KDE Editor • [Shift+Key] Delete • [X] Float");
-        const QString rightText = QStringLiteral("Meta+T / Esc : Back");
+        const QString rightText = QStringLiteral("%1+T / Esc : Back").arg(effLeader);
 
         QFont titleFont(QStringLiteral("sans-serif"));
         titleFont.setPixelSize((navFontSize > 0) ? qRound(navFontSize * scale) : qMax(10, qRound(13.0 * scale)));
@@ -4605,14 +4611,14 @@ inline QImage renderHudModeHeader(qreal scale,
     int stashGraphicDim = 0;
     int stashGraphicGap = 0;
     if (isStashGraphic) {
-        stashDisplayText = QStringLiteral("%1 (%2) • Meta+S").arg(stashLabel).arg(qMax(0, stashCount));
+        stashDisplayText = QStringLiteral("%1 (%2) • %3+S").arg(stashLabel).arg(qMax(0, stashCount)).arg(effLeader);
         stashGraphicDim = qRound(15.0 * scale * headerIconScale);
         stashGraphicGap = qRound(6.0 * scale);
     } else {
         if (!stashIcon.isEmpty()) {
-            stashDisplayText = QStringLiteral("%1 %2 (%3) • Meta+S").arg(stashIcon, stashLabel).arg(qMax(0, stashCount));
+            stashDisplayText = QStringLiteral("%1 %2 (%3) • %4+S").arg(stashIcon, stashLabel).arg(qMax(0, stashCount)).arg(effLeader);
         } else {
-            stashDisplayText = QStringLiteral("%1 (%2) • Meta+S").arg(stashLabel).arg(qMax(0, stashCount));
+            stashDisplayText = QStringLiteral("%1 (%2) • %3+S").arg(stashLabel).arg(qMax(0, stashCount)).arg(effLeader);
         }
     }
     const int stashTextW = fmStash.horizontalAdvance(stashDisplayText);
@@ -4829,8 +4835,10 @@ inline QImage renderHudMetaOverlayImage(qreal scale,
                                         bool isTraverseRecent = false,
                                         int thumbnailMode = 0,
                                         bool isNerdStats = false,
-                                        bool isSpatialKeyboard = false)
+                                        bool isSpatialKeyboard = false,
+                                        const QString &leaderLabel = QStringLiteral("Meta"))
 {
+    const QString effLeader = leaderLabel.isEmpty() ? QStringLiteral("Meta") : leaderLabel;
     struct CheatItem {
         QString key;
         QString name;
@@ -4849,18 +4857,18 @@ inline QImage renderHudMetaOverlayImage(qreal scale,
     const bool isThumbActive = (thumbnailMode == 1);
 
     const QList<CheatItem> items = {
-        {QStringLiteral("Space / Shift+Space"), QStringLiteral("Traverse Recent"), QStringLiteral("Cycle recent windows (Alt+Tab style), Enter to confirm or hold Meta+Space"), isTraverseRecent, QColor(46, 204, 113), QString()},
-        {QStringLiteral("Meta+A"), QStringLiteral("Global Scope"), QStringLiteral("Global Scope (All Workspaces + Stash)"), isSuperJump, QColor(0, 195, 255), QString()},
-        {QStringLiteral("Meta+S"), QStringLiteral("Stash Mode"), QStringLiteral("Drawer for stashing / un-stashing windows"), isStashMode, QColor(46, 204, 113), QString()},
-        {QStringLiteral("Meta+Q"), QStringLiteral("Close Mode"), QStringLiteral("Batch close windows with red badges"), isCloseMode, QColor(231, 76, 60), QString()},
-        {QStringLiteral("Meta+U"), QStringLiteral("Audio Mode"), QStringLiteral("Filter windows actively playing sound"), isAudioMode, QColor(241, 196, 15), QString()},
-        {QStringLiteral("Meta+P"), QStringLiteral("Pinning Mode"), QStringLiteral("Pin or unpin windows across workspaces"), isPinMode, QColor(245, 166, 35), QString()},
-        {QStringLiteral("Meta+Z"), QStringLiteral("Thumbnails Mode"), QStringLiteral("Cycle HUD thumbnail size (Default -> Zoomed -> Off)"), isThumbActive, QColor(168, 85, 247), thumbStatus},
-        {QStringLiteral("Meta+L"), QStringLiteral("Spatial Keyboard"), QStringLiteral("Toggle spatial keyboard and laser targets on/off"), isSpatialKeyboard, QColor(0, 229, 255), isSpatialKeyboard ? QStringLiteral("ON") : QStringLiteral("OFF")},
-        {QStringLiteral("Meta+D"), QStringLiteral("Nerd Stats"), QStringLiteral("Toggle HUD power, CPU, and latency diagnostics (average)"), isNerdStats, QColor(0, 235, 255), QString()},
-        {QStringLiteral("Meta+T"), QStringLiteral("Tiling Presets"), QStringLiteral("Choose tiling layout preset or slot edit"), isTilingPresets, QColor(52, 152, 219), QString()},
-        {QStringLiteral("Meta+W"), QStringLiteral("Workspace Manager"), QStringLiteral("Create, rename, reorder and delete workspaces"), false, QColor(41, 128, 185), QString()},
-        {QStringLiteral("Meta+M"), QStringLiteral("Markers Manager"), QStringLiteral("Assign custom colors and labels to windows"), false, QColor(155, 89, 182), QString()}
+        {QStringLiteral("Space / Shift+Space"), QStringLiteral("Traverse Recent"), QStringLiteral("Cycle recent windows (Alt+Tab style), Enter to confirm or hold %1+Space").arg(effLeader), isTraverseRecent, QColor(46, 204, 113), QString()},
+        {QStringLiteral("%1+A").arg(effLeader), QStringLiteral("Global Scope"), QStringLiteral("Global Scope (All Workspaces + Stash)"), isSuperJump, QColor(0, 195, 255), QString()},
+        {QStringLiteral("%1+S").arg(effLeader), QStringLiteral("Stash Mode"), QStringLiteral("Drawer for stashing / un-stashing windows"), isStashMode, QColor(46, 204, 113), QString()},
+        {QStringLiteral("%1+Q").arg(effLeader), QStringLiteral("Close Mode"), QStringLiteral("Batch close windows with red badges"), isCloseMode, QColor(231, 76, 60), QString()},
+        {QStringLiteral("%1+U").arg(effLeader), QStringLiteral("Audio Mode"), QStringLiteral("Filter windows actively playing sound"), isAudioMode, QColor(241, 196, 15), QString()},
+        {QStringLiteral("%1+P").arg(effLeader), QStringLiteral("Pinning Mode"), QStringLiteral("Pin or unpin windows across workspaces"), isPinMode, QColor(245, 166, 35), QString()},
+        {QStringLiteral("%1+Z").arg(effLeader), QStringLiteral("Thumbnails Mode"), QStringLiteral("Cycle HUD thumbnail size (Default -> Zoomed -> Off)"), isThumbActive, QColor(168, 85, 247), thumbStatus},
+        {QStringLiteral("%1+L").arg(effLeader), QStringLiteral("Spatial Keyboard"), QStringLiteral("Toggle spatial keyboard and laser targets on/off"), isSpatialKeyboard, QColor(0, 229, 255), isSpatialKeyboard ? QStringLiteral("ON") : QStringLiteral("OFF")},
+        {QStringLiteral("%1+D").arg(effLeader), QStringLiteral("Nerd Stats"), QStringLiteral("Toggle HUD power, CPU, and latency diagnostics (average)"), isNerdStats, QColor(0, 235, 255), QString()},
+        {QStringLiteral("%1+T").arg(effLeader), QStringLiteral("Tiling Presets"), QStringLiteral("Choose tiling layout preset or slot edit"), isTilingPresets, QColor(52, 152, 219), QString()},
+        {QStringLiteral("%1+W").arg(effLeader), QStringLiteral("Workspace Manager"), QStringLiteral("Create, rename, reorder and delete workspaces"), false, QColor(41, 128, 185), QString()},
+        {QStringLiteral("%1+M").arg(effLeader), QStringLiteral("Markers Manager"), QStringLiteral("Assign custom colors and labels to windows"), false, QColor(155, 89, 182), QString()}
     };
 
     QFont titleFont(QStringLiteral("sans-serif"));
@@ -4935,7 +4943,7 @@ inline QImage renderHudMetaOverlayImage(qreal scale,
 
     // 1. Header
     qreal curY = padY;
-    const QString titleText = QStringLiteral("⌘  SHORTCUTS CHEAT SHEET (Holding Meta)");
+    const QString titleText = QStringLiteral("⌘  SHORTCUTS CHEAT SHEET (Holding %1)").arg(effLeader);
     p.setFont(titleFont);
     p.setPen(QColor(255, 255, 255));
     p.drawText(QRectF(padX, curY, totalW - 2 * padX, headerH), Qt::AlignLeft | Qt::AlignVCenter, titleText);
@@ -5013,7 +5021,7 @@ inline QImage renderHudMetaOverlayImage(qreal scale,
     curY += dividerH;
 
     // 3. Footer
-    const QString footerText = QStringLiteral("Tip: Release Meta to dismiss cheat sheet • Mode stays active until Esc or Enter");
+    const QString footerText = QStringLiteral("Tip: Release %1 to dismiss cheat sheet • Mode stays active until Esc or Enter").arg(effLeader);
     p.setFont(descFont);
     p.setPen(QColor(140, 155, 175));
     p.drawText(QRectF(padX, curY, totalW - 2 * padX, footerH), Qt::AlignCenter, footerText);

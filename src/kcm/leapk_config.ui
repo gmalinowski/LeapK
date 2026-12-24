@@ -1785,6 +1785,43 @@
             </item>
            </widget>
           </item>
+          <item row="11" column="0">
+           <widget class="QLabel" name="label_hudLeaderModifier">
+            <property name="text">
+             <string>HUD leader modifier:</string>
+            </property>
+            <property name="toolTip">
+             <string>Modifier key used inside HUD for modes (Leader+A/S/Q/P/U/Z/L/D/T/W/M), quick select tap, cheat sheet hold, and Leader+Space traversal. Auto follows the Jump to Window shortcut modifier.</string>
+            </property>
+           </widget>
+          </item>
+          <item row="11" column="1">
+           <widget class="QComboBox" name="kcfg_HudLeaderModifier">
+            <property name="toolTip">
+             <string>Modifier key used inside HUD for modes, cheat sheet hold, and recent traversal. When Alt is the leader, Meta handles in-HUD Pull/Drop/Pin actions.</string>
+            </property>
+            <item>
+             <property name="text">
+              <string>Auto (Match Launch Shortcut)</string>
+             </property>
+            </item>
+            <item>
+             <property name="text">
+              <string>Meta (Super)</string>
+             </property>
+            </item>
+            <item>
+             <property name="text">
+              <string>Alt (In-HUD Pull/Drop -&gt; Meta)</string>
+             </property>
+            </item>
+            <item>
+             <property name="text">
+              <string>Ctrl</string>
+             </property>
+            </item>
+           </widget>
+          </item>
 
          </layout>
         </widget>

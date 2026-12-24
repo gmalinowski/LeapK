@@ -584,6 +584,44 @@ void ActiveWindowOutlineEffect::initShortcuts()
     KGlobalAccel::self()->setDefaultShortcut(tilingFloatAction, QList<QKeySequence>() << QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_F));
     KGlobalAccel::self()->setGlobalShortcut(tilingFloatAction, QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_F));
     connect(tilingFloatAction, &QAction::triggered, this, &ActiveWindowOutlineEffect::slotToggleActiveWindowFloating);
+    refreshActiveHudLeader();
+}
+
+void ActiveWindowOutlineEffect::refreshActiveHudLeader()
+{
+    const auto mode = LeapKShortcutLeader::clampHudLeaderMode(m_hudLeaderModifier);
+    LeapKShortcutLeader::ActiveLeader resolved = LeapKShortcutLeader::ActiveLeader::Meta;
+    if (mode != LeapKShortcutLeader::HudLeaderMode::Auto) {
+        resolved = LeapKShortcutLeader::resolveActiveLeader(mode, {});
+    } else {
+        const auto shortcuts = KGlobalAccel::self()->globalShortcut(QStringLiteral("kwin"), QStringLiteral("JumpToWindow"));
+        if (!shortcuts.isEmpty() && !shortcuts.first().isEmpty()) {
+            resolved = LeapKShortcutLeader::resolveLeaderFromSequences(shortcuts);
+        } else {
+            const KConfigGroup globalGroup = KSharedConfig::openConfig(QStringLiteral("kglobalshortcutsrc"))->group(QStringLiteral("kwin"));
+            const QString raw = globalGroup.readEntry(QStringLiteral("JumpToWindow"), QString());
+            resolved = LeapKShortcutLeader::resolveLeaderFromShortcutConfigValue(raw);
+        }
+    }
+    if (m_activeHudLeader != resolved) {
+        m_activeHudLeader = resolved;
+        clearHudRenderCaches();
+    }
+}
+
+LeapKShortcutLeader::ActiveLeader ActiveWindowOutlineEffect::activeHudLeader() const
+{
+    return m_activeHudLeader;
+}
+
+QString ActiveWindowOutlineEffect::hudLeaderLabel() const
+{
+    return LeapKShortcutLeader::leaderDisplayName(m_activeHudLeader);
+}
+
+QString ActiveWindowOutlineEffect::hudSecondaryModLabel() const
+{
+    return LeapKShortcutLeader::secondaryActionModDisplayName(m_activeHudLeader);
 }
 
 bool ActiveWindowOutlineEffect::supported()
@@ -902,6 +940,8 @@ void ActiveWindowOutlineEffect::reconfigure(ReconfigureFlags)
     m_markShowLetterBadges = (m_badgeDisplayMode != 2);
     m_badgesAlwaysVisible = (m_badgeDisplayMode == 1);
     m_jumpTargets = qBound(0, config.readEntry("JumpTargets", 0), 3);
+    m_hudLeaderModifier = qBound(0, config.readEntry("HudLeaderModifier", 0), 3);
+    refreshActiveHudLeader();
     m_superJumpCrossWsAction = qBound(0, config.readEntry("SuperJumpCrossWsAction", 0), 3);
     m_rhythmWindowTimeout = qBound(300, config.readEntry("RhythmWindowTimeout", 800), 2000);
     m_rhythmHoldTimeout = qBound(200, config.readEntry("RhythmHoldTimeout", 450), 1500);

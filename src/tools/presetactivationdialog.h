@@ -125,6 +125,7 @@ public:
                 {
                     {QStringLiteral("BadgeDisplayMode"), QStringLiteral("Badge Display Mode")},
                     {QStringLiteral("JumpTargets"), QStringLiteral("Jump Targets Scope")},
+                    {QStringLiteral("HudLeaderModifier"), QStringLiteral("HUD Leader Modifier")},
                     {QStringLiteral("SuperJumpCrossWsAction"), QStringLiteral("Cross-Workspace Selection Action")},
                     {QStringLiteral("CursorWarpMode"), QStringLiteral("Cursor Warp After Jump")},
                     {QStringLiteral("SoundFeedbackEnabled"), QStringLiteral("Audio Feedback on Jump")},
@@ -301,6 +302,14 @@ public:
             if (t == 1) return QStringLiteral("Current desktop (visible & min) + marked");
             if (t == 2) return QStringLiteral("All desktops (visible & min)");
             return QStringLiteral("Marked windows only");
+        }
+        if (key == QStringLiteral("HudLeaderModifier")) {
+            const int m = val.toInt();
+            if (m == 0) return QStringLiteral("Auto (Match Launch Shortcut)");
+            if (m == 1) return QStringLiteral("Meta (Super)");
+            if (m == 2) return QStringLiteral("Alt");
+            if (m == 3) return QStringLiteral("Ctrl");
+            return QString::number(m);
         }
         if (key == QStringLiteral("SuperJumpCrossWsAction")) {
             const int a = val.toInt();

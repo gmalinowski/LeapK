@@ -4,6 +4,7 @@
 */
 
 #include "badgehelper.h"
+#include "shortcutleaderhelper.h"
 #include <QGuiApplication>
 #undef NDEBUG
 #include <cassert>
@@ -2088,6 +2089,76 @@ void testHudMonitorLabelAndHighlightOverlay()
     std::cout << "testHudMonitorLabelAndHighlightOverlay PASSED\n";
 }
 
+void testShortcutLeaderAndDynamicHudLabels()
+{
+    using namespace LeapKShortcutLeader;
+
+    // 1. Auto-resolution from Launch Shortcut sequences
+    assert(resolveActiveLeader(HudLeaderMode::Auto, {QKeySequence(Qt::META | Qt::Key_Space)}) == ActiveLeader::Meta);
+    assert(resolveActiveLeader(HudLeaderMode::Auto, {QKeySequence(Qt::ALT | Qt::Key_Space)}) == ActiveLeader::Alt);
+    assert(resolveActiveLeader(HudLeaderMode::Auto, {QKeySequence(Qt::CTRL | Qt::Key_Space)}) == ActiveLeader::Ctrl);
+    assert(resolveActiveLeader(HudLeaderMode::Auto, {}) == ActiveLeader::Meta);
+
+    // 2. Explicit overrides ignore launch shortcut
+    assert(resolveActiveLeader(HudLeaderMode::Alt, {QKeySequence(Qt::META | Qt::Key_Space)}) == ActiveLeader::Alt);
+    assert(resolveActiveLeader(HudLeaderMode::Meta, {QKeySequence(Qt::ALT | Qt::Key_Space)}) == ActiveLeader::Meta);
+
+    // 3. Config string resolution (kglobalshortcutsrc format)
+    assert(resolveLeaderFromShortcutConfigValue(QStringLiteral("Alt+Space,Meta+Space,LeapK: Jump to Window")) == ActiveLeader::Alt);
+    assert(resolveLeaderFromShortcutConfigValue(QStringLiteral("Ctrl+Space,Meta+Space,LeapK: Jump to Window")) == ActiveLeader::Ctrl);
+    assert(resolveLeaderFromShortcutConfigValue(QStringLiteral("none,Meta+Space,LeapK: Jump to Window")) == ActiveLeader::Meta);
+
+    // 4. Secondary modifier swap avoids conflicts when Alt is leader
+    assert(resolveSecondaryActionMod(ActiveLeader::Meta) == ActiveLeader::Alt);
+    assert(secondaryActionModDisplayName(ActiveLeader::Meta) == QStringLiteral("Alt"));
+    assert(resolveSecondaryActionMod(ActiveLeader::Alt) == ActiveLeader::Meta);
+    assert(secondaryActionModDisplayName(ActiveLeader::Alt) == QStringLiteral("Meta"));
+    assert(resolveSecondaryActionMod(ActiveLeader::Ctrl) == ActiveLeader::Alt);
+
+    // 5. Key matching: AltGr must NEVER count as Alt leader (Polish/international diacritics)
+    assert(isLeaderKey(Qt::Key_Alt, ActiveLeader::Alt) == true);
+    assert(isLeaderKey(Qt::Key_AltGr, ActiveLeader::Alt) == false);
+    assert(isLeaderKey(Qt::Key_Mode_switch, ActiveLeader::Alt) == false);
+    assert(isLeaderKey(Qt::Key_Meta, ActiveLeader::Meta) == true);
+    assert(isLeaderKey(Qt::Key_Super_L, ActiveLeader::Meta) == true);
+    assert(isLeaderKey(Qt::Key_Control, ActiveLeader::Ctrl) == true);
+
+    assert(isLeaderModifierHeld(Qt::AltModifier, ActiveLeader::Alt) == true);
+    assert(isLeaderModifierHeld(Qt::AltModifier | Qt::GroupSwitchModifier, ActiveLeader::Alt) == false);
+
+    // 6. Pure leader-only and secondary-action modifier predicates
+    assert(isLeaderOnly(Qt::AltModifier, ActiveLeader::Alt) == true);
+    assert(isLeaderOnly(Qt::AltModifier | Qt::ShiftModifier, ActiveLeader::Alt) == false);
+    assert(isLeaderOnly(Qt::AltModifier | Qt::MetaModifier, ActiveLeader::Alt) == false);
+    assert(isSecondaryActionModActive(Qt::MetaModifier, ActiveLeader::Alt) == true);
+    assert(isSecondaryActionModActive(Qt::AltModifier, ActiveLeader::Alt) == false);
+    assert(isSecondaryActionModActive(Qt::AltModifier, ActiveLeader::Meta) == true);
+    assert(isSecondaryActionModActive(Qt::AltModifier | Qt::GroupSwitchModifier, ActiveLeader::Meta) == false);
+
+    // 7. Dynamic HUD hint bar, header, and cheat sheet rendering with Alt leader + Meta secondary
+    const QImage altHint = OutlineBadge::renderHudActionHintBar(
+        1.0, false, 0, QString(), QColor(), false, false, false, false,
+        0.0, 0, LeapKTheme::Theme(), false, false, false, 2, false, false, false,
+        QStringLiteral("Alt"), QStringLiteral("Meta"));
+    assert(!altHint.isNull());
+    assert(altHint.width() > 200);
+
+    const QImage altHeader = OutlineBadge::renderHudModeHeader(
+        1.0, false, QString(), QColor(), 0, {}, 1, false, QString(), true, false, 0,
+        false, QString(), 1, 0, 44, 0, LeapKTheme::Theme(), nullptr, false, 0, nullptr, false, false,
+        QStringLiteral("Alt"), QStringLiteral("Meta"));
+    assert(!altHeader.isNull());
+    assert(altHeader.width() > 200);
+
+    const QImage altOverlay = OutlineBadge::renderHudMetaOverlayImage(
+        1.0, LeapKTheme::Theme(), false, false, false, false, false, false, false, 0, false, true,
+        QStringLiteral("Alt"));
+    assert(!altOverlay.isNull());
+    assert(altOverlay.width() > 200);
+
+    std::cout << "testShortcutLeaderAndDynamicHudLabels PASSED\n";
+}
+
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
@@ -2127,6 +2198,7 @@ int main(int argc, char *argv[])
     testMultiInstanceWindowGrouping();
     testHudUniformGridAndActiveElevation();
     testHudMonitorLabelAndHighlightOverlay();
+    testShortcutLeaderAndDynamicHudLabels();
 
     std::cout << "All badge tests passed successfully." << std::endl;
     return 0;

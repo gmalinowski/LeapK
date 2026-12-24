@@ -540,6 +540,7 @@ set_default BadgeLabelFontSize 0
 set_default BadgeCaptionFontSize 0
 set_default BadgeLocationFontSize 0
 set_default JumpTargets 0
+set_default HudLeaderModifier 0
 set_default SuperJumpCrossWsAction 0
 set_default RhythmWindowTimeout 800
 set_default RhythmHoldTimeout 450

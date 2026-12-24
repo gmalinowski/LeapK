@@ -11,6 +11,7 @@
 #include "presethelper.h"
 #include "packhelper.h"
 #include "shadereditordialog.h"
+#include "shortcutleaderhelper.h"
 #include "soundhelper.h"
 #include "updatehelper.h"
 
@@ -330,6 +331,7 @@ ActiveWindowOutlineConfig::ActiveWindowOutlineConfig(QObject *parent, const KPlu
     m_configSkeleton->addItemString(QStringLiteral("BadgeCaptionFont"), *new QString, QString());
     m_configSkeleton->addItemString(QStringLiteral("BadgeLocationFont"), *new QString, QString());
     m_configSkeleton->addItemInt(QStringLiteral("JumpTargets"), *new int, 0);
+    m_configSkeleton->addItemInt(QStringLiteral("HudLeaderModifier"), *new int, 0);
     m_configSkeleton->addItemInt(QStringLiteral("SuperJumpCrossWsAction"), *new int, 0);
     m_configSkeleton->addItemInt(QStringLiteral("RhythmWindowTimeout"), *new int, 800);
     m_configSkeleton->addItemInt(QStringLiteral("RhythmHoldTimeout"), *new int, 450);
@@ -706,12 +708,16 @@ ActiveWindowOutlineConfig::ActiveWindowOutlineConfig(QObject *parent, const KPlu
     connect(m_ui->kcfg_BadgeLivePreviews, &QCheckBox::toggled, this, onBadgeSettingChanged);
     connect(m_ui->kcfg_BadgeTimeout, qOverload<int>(&QSpinBox::valueChanged), this, onBadgeSettingChanged);
     connect(m_ui->kcfg_JumpRecentKey, &QKeySequenceEdit::keySequenceChanged, this, onBadgeSettingChanged);
+    connect(m_ui->kcfg_HudLeaderModifier, qOverload<int>(&QComboBox::currentIndexChanged), this, onBadgeSettingChanged);
 
     QString shortcutStr = QStringLiteral("Meta+Space");
     const auto shortcuts = KGlobalAccel::self()->globalShortcut(QStringLiteral("kwin"), QStringLiteral("JumpToWindow"));
     if (!shortcuts.isEmpty() && !shortcuts.first().isEmpty()) {
         shortcutStr = shortcuts.first().toString(QKeySequence::NativeText);
     }
+    const auto autoLeader = LeapKShortcutLeader::resolveLeaderFromSequences(shortcuts);
+    m_ui->kcfg_HudLeaderModifier->setItemText(
+        0, tr("Auto (Match Launch Shortcut: %1)").arg(LeapKShortcutLeader::leaderDisplayName(autoLeader)));
     m_ui->label_jumpTargets->setText(tr("Jump targets (default: %1):").arg(shortcutStr));
     m_ui->label_jumpTargets->setToolTip(tr("Scope of windows included when pressing the Jump to Window shortcut (%1).").arg(shortcutStr));
     m_ui->kcfg_JumpTargets->setToolTip(tr("Scope of windows included when pressing the Jump to Window shortcut (%1).").arg(shortcutStr));
@@ -881,6 +887,8 @@ void ActiveWindowOutlineConfig::updateMarkWindowUI()
     m_ui->kcfg_RhythmHoldTimeout->setEnabled(isRhythm);
     m_ui->label_cursorWarpMode->setEnabled(badgesEnabled);
     m_ui->kcfg_CursorWarpMode->setEnabled(badgesEnabled);
+    m_ui->label_hudLeaderModifier->setEnabled(badgesEnabled);
+    m_ui->kcfg_HudLeaderModifier->setEnabled(badgesEnabled);
 
     m_ui->groupWindowBadges->setEnabled(badgesEnabled);
     m_ui->check_previewWindowBadges->setEnabled(windowBadgesEnabled);
@@ -1709,6 +1717,7 @@ QJsonObject ActiveWindowOutlineConfig::collectCurrentSettings() const
     s[QStringLiteral("BadgeHudShowHints")] = m_ui->kcfg_BadgeHudShowHints->isChecked();
     s[QStringLiteral("NerdStatsEnabled")] = m_ui->kcfg_NerdStatsEnabled->isChecked();
     s[QStringLiteral("JumpTargets")] = m_ui->kcfg_JumpTargets->currentIndex();
+    s[QStringLiteral("HudLeaderModifier")] = m_ui->kcfg_HudLeaderModifier->currentIndex();
     s[QStringLiteral("SuperJumpCrossWsAction")] = m_ui->kcfg_SuperJumpCrossWsAction->currentIndex();
     s[QStringLiteral("RhythmWindowTimeout")] = m_ui->kcfg_RhythmWindowTimeout->value();
     s[QStringLiteral("RhythmHoldTimeout")] = m_ui->kcfg_RhythmHoldTimeout->value();
@@ -1955,6 +1964,7 @@ void ActiveWindowOutlineConfig::applySettings(const QJsonObject &s)
     if (s.contains(QStringLiteral("BadgeHudShowHints"))) m_ui->kcfg_BadgeHudShowHints->setChecked(s[QStringLiteral("BadgeHudShowHints")].toBool());
     if (s.contains(QStringLiteral("NerdStatsEnabled"))) m_ui->kcfg_NerdStatsEnabled->setChecked(s[QStringLiteral("NerdStatsEnabled")].toBool());
     if (s.contains(QStringLiteral("JumpTargets"))) m_ui->kcfg_JumpTargets->setCurrentIndex(s[QStringLiteral("JumpTargets")].toInt());
+    if (s.contains(QStringLiteral("HudLeaderModifier"))) m_ui->kcfg_HudLeaderModifier->setCurrentIndex(s[QStringLiteral("HudLeaderModifier")].toInt());
     if (s.contains(QStringLiteral("SuperJumpCrossWsAction"))) m_ui->kcfg_SuperJumpCrossWsAction->setCurrentIndex(s[QStringLiteral("SuperJumpCrossWsAction")].toInt());
     if (s.contains(QStringLiteral("RhythmWindowTimeout"))) m_ui->kcfg_RhythmWindowTimeout->setValue(s[QStringLiteral("RhythmWindowTimeout")].toInt());
     if (s.contains(QStringLiteral("RhythmHoldTimeout"))) m_ui->kcfg_RhythmHoldTimeout->setValue(s[QStringLiteral("RhythmHoldTimeout")].toInt());
@@ -2567,6 +2577,7 @@ void ActiveWindowOutlineConfig::save()
     group.writeEntry(QStringLiteral("BadgeLivePreviews"), m_ui->kcfg_BadgeLivePreviews->isChecked());
     group.writeEntry(QStringLiteral("BadgeTimeout"), m_ui->kcfg_BadgeTimeout->value());
     group.writeEntry(QStringLiteral("JumpRecentKey"), m_ui->kcfg_JumpRecentKey->keySequence().toString());
+    group.writeEntry(QStringLiteral("HudLeaderModifier"), m_ui->kcfg_HudLeaderModifier->currentIndex());
     group.deleteEntry(QStringLiteral("BadgeShowIcon"));
     group.deleteEntry(QStringLiteral("BadgeShowThumbnail"));
     saveShaderParameterValues();

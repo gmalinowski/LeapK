@@ -1363,6 +1363,7 @@ void ActiveWindowOutlineEffect::slotCycleBadge(int delta)
 
 void ActiveWindowOutlineEffect::slotTriggerJumpMode()
 {
+    refreshActiveHudLeader();
     if (m_releaseKeyToConsume != 0) {
         finishKeyboardGrab();
     }
@@ -1411,7 +1412,7 @@ void ActiveWindowOutlineEffect::slotTriggerJumpMode()
             exitSuperJumpMode();
             return;
         }
-        const bool metaHeld = (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier) != 0;
+        const bool metaHeld = LeapKShortcutLeader::isLeaderModifierHeld(QGuiApplication::queryKeyboardModifiers(), activeHudLeader());
         if (metaHeld || m_hudMetaHeld) {
             const bool isShift = (QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
             traverseRecentWindows(isShift ? -1 : 1, true);
@@ -1460,7 +1461,7 @@ void ActiveWindowOutlineEffect::slotTriggerJumpMode()
     m_shiftCycleActive = false;
     m_isHistoryNavigating = false;
     m_hudCandidateWindow = nullptr;
-    const bool metaInitiallyHeld = (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier) != 0;
+    const bool metaInitiallyHeld = LeapKShortcutLeader::isLeaderModifierHeld(QGuiApplication::queryKeyboardModifiers(), activeHudLeader());
     m_hudMetaHeld = metaInitiallyHeld;
     m_hudMetaShortcutUsed = metaInitiallyHeld;
     if (metaInitiallyHeld) {
@@ -2254,15 +2255,16 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         }
     }
 
-    auto isMetaKey = [](int key) {
-        return key == Qt::Key_Meta || key == Qt::Key_Super_L || key == Qt::Key_Super_R;
+    const auto activeLeader = activeHudLeader();
+    auto isLeaderModKey = [activeLeader](int key) {
+        return LeapKShortcutLeader::isLeaderKey(key, activeLeader);
     };
 
     if (e->type() == QEvent::KeyRelease) {
         if (e->isAutoRepeat()) {
             return;
         }
-        if (isMetaKey(e->key()) || !(e->modifiers() & Qt::MetaModifier)) {
+        if (isLeaderModKey(e->key()) || !LeapKShortcutLeader::isLeaderModifierHeld(e->modifiers(), activeLeader)) {
             if (m_metaSpaceTraverseActive) {
                 m_metaSpaceTraverseActive = false;
                 m_hudMetaHeld = false;
@@ -2281,7 +2283,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
             }
             if (m_hudMetaHeld) {
                 const qint64 heldMs = m_hudMetaPressTimer.isValid() ? m_hudMetaPressTimer.elapsed() : 9999;
-                const bool wasShortCleanTap = isMetaKey(e->key()) && !m_hudMetaShortcutUsed && (heldMs < 220);
+                const bool wasShortCleanTap = isLeaderModKey(e->key()) && !m_hudMetaShortcutUsed && (heldMs < 220);
                 m_hudMetaHeld = false;
                 m_hudMetaShortcutUsed = false;
                 m_hudMetaPressTimer.invalidate();
@@ -2685,7 +2687,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         }
 
         if (e->key() == Qt::Key_Escape || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter
-            || ((mods & Qt::MetaModifier) && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter))) {
+            || (LeapKShortcutLeader::isLeaderModifierHeld(mods, activeLeader) && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter))) {
             exitTilingEditMode();
             return;
         }
@@ -2810,6 +2812,22 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         m_jumpTimeoutTimer->start(m_badgeTimeout * 1000);
     }
 
+    if (isLeaderModKey(e->key())) {
+        if (e->isAutoRepeat()) {
+            return;
+        }
+        if (!m_hudMetaHeld) {
+            m_hudMetaHeld = true;
+            m_hudMetaShortcutUsed = false;
+            m_hudMetaPressTimer.restart();
+            scheduleHudMetaOverlayRefresh();
+        }
+        if (m_jumpTimeoutTimer && m_badgeTimeout > 0) {
+            m_jumpTimeoutTimer->start(m_badgeTimeout * 1000);
+        }
+        return;
+    }
+
     // Ignore standalone modifier keys so holding Shift, Ctrl, Alt, Meta etc.
     // to perform a modal jump action does NOT dismiss the Jump HUD.
     switch (e->key()) {
@@ -2817,6 +2835,9 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     case Qt::Key_Control:
     case Qt::Key_Alt:
     case Qt::Key_AltGr:
+    case Qt::Key_Meta:
+    case Qt::Key_Super_L:
+    case Qt::Key_Super_R:
     case Qt::Key_CapsLock:
     case Qt::Key_NumLock:
     case Qt::Key_ScrollLock:
@@ -2831,28 +2852,12 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
             m_jumpTimeoutTimer->start(m_badgeTimeout * 1000);
         }
         return;
-    case Qt::Key_Meta:
-    case Qt::Key_Super_L:
-    case Qt::Key_Super_R:
-        if (e->isAutoRepeat()) {
-            return;
-        }
-        if (!m_hudMetaHeld) {
-            m_hudMetaHeld = true;
-            m_hudMetaShortcutUsed = false;
-            m_hudMetaPressTimer.restart();
-            scheduleHudMetaOverlayRefresh();
-        }
-        if (m_jumpTimeoutTimer && m_badgeTimeout > 0) {
-            m_jumpTimeoutTimer->start(m_badgeTimeout * 1000);
-        }
-        return;
     default:
         break;
     }
 
     const Qt::KeyboardModifiers mods = e->modifiers();
-    if ((mods & Qt::MetaModifier) || m_hudMetaHeld) {
+    if (LeapKShortcutLeader::isLeaderModifierHeld(mods, activeLeader) || m_hudMetaHeld) {
         m_hudMetaShortcutUsed = true;
         if (!m_hudMetaHeld) {
             m_hudMetaHeld = true;
@@ -2861,9 +2866,9 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         }
     }
     const bool isShift = (mods & Qt::ShiftModifier);
-    const bool isAlt = (mods & Qt::AltModifier) && !(mods & Qt::ControlModifier);
-    const bool isCtrl = (mods & Qt::ControlModifier) && !(mods & Qt::AltModifier);
-    const bool isMetaOnly = (mods & Qt::MetaModifier) && !isAlt && !isCtrl && !isShift;
+    const bool isSecondaryAction = LeapKShortcutLeader::isSecondaryActionModActive(mods, activeLeader);
+    const bool isCtrl = (mods & Qt::ControlModifier) && !(mods & Qt::AltModifier) && !(mods & Qt::MetaModifier);
+    const bool isMetaOnly = LeapKShortcutLeader::isLeaderOnly(mods, activeLeader);
 
     // Global Close HUD shortcuts: Esc, Ctrl+C, Ctrl+] -> completely dismiss HUD in all modes
     const bool isCloseHudKey = (e->key() == Qt::Key_Escape)
@@ -3121,7 +3126,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
                         return;
                     }
 
-                    if (isCtrl) {
+                    if (isCtrl && activeLeader != LeapKShortcutLeader::ActiveLeader::Ctrl) {
                         // Toggle stash/minimized
                         if (!target->isMinimized()) {
                             m_stashedWindows.insert(target);
@@ -3141,7 +3146,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
                         return;
                     }
 
-                    if (isAlt) {
+                    if (isSecondaryAction) {
                         // Pin / Pull / Drop
                         const int targetWs = (m_superJumpActive && m_superJumpTargetWorkspace >= 1 && m_superJumpTargetWorkspace <= m_workspaces.size())
                                              ? m_superJumpTargetWorkspace
@@ -3224,7 +3229,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     // 2. Main Jump Mode:
     if (m_searchModeActive) {
         // Scope switching: Ctrl+Tab, or Alt+S / Ctrl+S
-        if ((isCtrl && e->key() == Qt::Key_Tab) || (isCtrl && e->key() == Qt::Key_S) || (isAlt && e->key() == Qt::Key_S)) {
+        if ((isCtrl && e->key() == Qt::Key_Tab) || (isCtrl && e->key() == Qt::Key_S) || (isSecondaryAction && e->key() == Qt::Key_S)) {
             m_searchScope = (m_searchScope + 1) % 3;
             updateSearchMatches();
             return;
@@ -3309,7 +3314,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
             if (!m_searchMatches.isEmpty() && m_searchSelectedIndex >= 0 && m_searchSelectedIndex < m_searchMatches.size()) {
                 EffectWindow *target = reinterpret_cast<EffectWindow *>(m_searchMatches.at(m_searchSelectedIndex).windowPtr);
                 if (target && !target->isDeleted()) {
-                    if (isAlt) {
+                    if (isSecondaryAction) {
                         const int currentWs = (m_activeHudView >= 1 && m_activeHudView <= m_workspaces.size() ? m_activeHudView : 0);
                         moveWindowToWorkspace(target, currentWs);
                         return;
@@ -3345,8 +3350,8 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
             }
         }
 
-        // Direct selection with Alt+Key or Alt+1..9
-        if (isAlt) {
+        // Direct selection with Alt+Key or Alt+1..9 (or Meta+Key when Alt is HUD leader)
+        if (isSecondaryAction) {
             const QString altChar = extractKeyChar();
             if (!altChar.isEmpty()) {
                 const QChar ch = altChar.at(0).toUpper();
@@ -3809,7 +3814,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         return;
     }
 
-    const bool isMetaHeld = (mods & Qt::MetaModifier) || m_hudMetaHeld;
+    const bool isMetaHeld = LeapKShortcutLeader::isLeaderModifierHeld(mods, activeLeader) || m_hudMetaHeld;
     if (e->key() == Qt::Key_Space) {
         traverseRecentWindows(isShift ? -1 : 1, isMetaHeld);
         if (!isMetaHeld && m_jumpTimeoutTimer && m_badgeTimeout > 0) {
@@ -3914,7 +3919,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     }
 
     if (!isCtrl && isRecentKeyMatch) {
-        if (isAlt) {
+        if (isSecondaryAction) {
             EffectWindow *target = findRecentWindow();
             if (target && !target->isDeleted()) {
                 const int targetWs = (m_superJumpActive && m_superJumpTargetWorkspace >= 1 && m_superJumpTargetWorkspace <= m_workspaces.size())
@@ -3996,7 +4001,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         // Check if keyChar is a group trigger key with multiple windows
         if (m_groupJumpLetters.contains(keyChar) && m_groupJumpLetters.value(keyChar).size() > 1) {
             const auto group = m_groupJumpLetters.value(keyChar);
-            if (isAlt) {
+            if (isSecondaryAction) {
                 // Smart Workspace summon: pull all windows in group to current desktop!
                 const int targetWs = (m_superJumpActive && m_superJumpTargetWorkspace >= 1 && m_superJumpTargetWorkspace <= m_workspaces.size())
                                      ? m_superJumpTargetWorkspace
@@ -4096,7 +4101,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
                     return;
                 }
 
-                if (isCtrl) {
+                if (isCtrl && activeLeader != LeapKShortcutLeader::ActiveLeader::Ctrl) {
                     // Quick stash toggle
                     if (!target->isMinimized()) {
                         m_stashedWindows.insert(target);
@@ -4116,7 +4121,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
                     return;
                 }
 
-                if (isAlt) {
+                if (isSecondaryAction) {
                     // Pin / Pull / Drop
                     const int targetWs = (m_superJumpActive && m_superJumpTargetWorkspace >= 1 && m_superJumpTargetWorkspace <= m_workspaces.size())
                                          ? m_superJumpTargetWorkspace

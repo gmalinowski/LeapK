@@ -531,14 +531,15 @@ void ActiveWindowOutlineEffect::renderHudMetaOverlay(const RenderTarget &renderT
         | (m_nerdStatsActive ? 512 : 0)
         | (isKeyboardOverlayActive() ? 1024 : 0)
         | (static_cast<qint64>(qRound(scale * 10)) << 11)
-        | (static_cast<qint64>(qHash(theme.id) % 1000) << 19);
+        | (static_cast<qint64>(qHash(theme.id) % 1000) << 19)
+        | (static_cast<qint64>(activeHudLeader()) << 30);
 
     if (!m_hudMetaOverlayTexture || m_hudMetaOverlayCacheKey != overlayKey) {
         const QImage img = OutlineBadge::renderHudMetaOverlayImage(
             scale, theme, m_superJumpActive, m_closeWindowModeActive,
             m_stashModeActive, m_pinModeActive, m_audioFilterModeActive,
             m_tilingPresetsModeActive, m_metaSpaceTraverseActive, m_hudThumbnailMode,
-            m_nerdStatsActive, isKeyboardOverlayActive());
+            m_nerdStatsActive, isKeyboardOverlayActive(), hudLeaderLabel());
         if (!img.isNull()) {
             auto uploaded = GLTexture::upload(img);
             if (uploaded) {
@@ -3338,14 +3339,14 @@ QSizeF ActiveWindowOutlineEffect::ensureHudHintBarTexture(qreal scale, const QRe
         + (m_sendWsModeActive ? 4100000 : 0)
         + (candCount == 1 ? 2500000 : 0)
         + m_activeHudView * 1000 + nameHash + qRound(scale * 10) + (qRound(maxHintBarWidth) % 5000)
-        + hintsFontSize * 19 + themeHash;
+        + hintsFontSize * 19 + themeHash + static_cast<int>(activeHudLeader()) * 50000000;
     if (!m_hudHintBarTexture || m_hudHintBarCacheKey != hintBarKey) {
         const QImage hintImg = OutlineBadge::renderHudActionHintBar(
             scale, m_subLeapActive, m_activeHudView, customViewName, customViewColor,
             m_stashModeActive, m_superJumpActive, m_audioFilterModeActive, m_searchModeActive,
             maxHintBarWidth, hintsFontSize, theme, m_tilingPresetsModeActive,
             m_closeWindowModeActive, m_pinModeActive, candCount, m_crossWsActionActive,
-            m_pinWsSelectionActive, m_sendWsModeActive);
+            m_pinWsSelectionActive, m_sendWsModeActive, hudLeaderLabel(), hudSecondaryModLabel());
         auto uploaded = GLTexture::upload(hintImg);
         if (uploaded) {
             uploaded->setFilter(GL_LINEAR);
@@ -3683,13 +3684,15 @@ QSizeF ActiveWindowOutlineEffect::ensureHudHeaderTexture(qreal scale) const
         + (m_pinModeActive ? 16000000 : 0)
         + (m_sendWsModeActive ? (18000000 + m_sendWsTargetWorkspace * 100000 + originWs * 5000) : 0)
         + (m_searchModeActive ? (10000000 + m_searchScope * 100000 + (qHash(m_searchQuery) % 50000) + m_searchMatches.size() * 10) : 0)
-        + m_activeHudView * 100000 + countsHash + stashCount * 13 + qRound(scale * 10) + hudSize * 7 + navFontSize * 17 + themeHash;
+        + m_activeHudView * 100000 + countsHash + stashCount * 13 + qRound(scale * 10) + hudSize * 7 + navFontSize * 17 + themeHash
+        + static_cast<int>(activeHudLeader()) * 100000000;
 
     if (!m_hudHeaderTexture || m_hudHeaderCacheKey != headerKey) {
         const QImage headerImg = OutlineBadge::renderHudModeHeader(
             scale, m_subLeapActive, subLeapTitle, subLeapColor, subLeapCount, viewTabs, stashCount, m_stashModeActive, targetWorkspaceName, m_superJumpActive, m_audioFilterModeActive, m_jumpLetterToWindow.size(),
             m_searchModeActive, m_searchQuery, m_searchScope, m_searchMatches.size(), hudSize, navFontSize, theme, &m_hudCloseButtonLocalRect,
-            m_tilingPresetsModeActive, m_tilingPresets.size(), &m_hudTabLocalRects, m_closeWindowModeActive, m_pinModeActive);
+            m_tilingPresetsModeActive, m_tilingPresets.size(), &m_hudTabLocalRects, m_closeWindowModeActive, m_pinModeActive,
+            hudLeaderLabel(), hudSecondaryModLabel());
         if (!headerImg.isNull()) {
             auto uploaded = GLTexture::upload(headerImg);
             if (uploaded) {

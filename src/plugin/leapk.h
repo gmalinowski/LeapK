@@ -18,6 +18,7 @@
 #include "audiotracker.h"
 #include "fuzzymatcher.h"
 #include "soundhelper.h"
+#include "shortcutleaderhelper.h"
 #include "nerdstatshelper.h"
 #include "audiovisualizer.h"
 
@@ -720,6 +721,8 @@ private:
     bool m_hudMetaShortcutUsed = false;
     QElapsedTimer m_hudMetaPressTimer;
     QTimer *m_hudMetaOverlayDelayTimer = nullptr;
+    int m_hudLeaderModifier = 0; // 0=Auto, 1=Meta, 2=Alt, 3=Ctrl
+    mutable LeapKShortcutLeader::ActiveLeader m_activeHudLeader = LeapKShortcutLeader::ActiveLeader::Meta;
     mutable std::shared_ptr<GLTexture> m_hudMetaOverlayTexture;
     mutable qint64 m_hudMetaOverlayCacheKey = -1;
     QSet<EffectWindow *> m_stashedWindows;
@@ -830,6 +833,10 @@ private:
     void triggerInvalidKeyFeedback(const QChar &key);
     void confirmHudSelection(int triggerKey = Qt::Key_Return);
     void scheduleHudMetaOverlayRefresh();
+    void refreshActiveHudLeader();
+    LeapKShortcutLeader::ActiveLeader activeHudLeader() const;
+    QString hudLeaderLabel() const;
+    QString hudSecondaryModLabel() const;
     bool m_globalShortcutsBlocked = false;
     bool m_mouseIntercepting = false;
     bool m_keyboardGrabActive = false;
