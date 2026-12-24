@@ -1632,7 +1632,9 @@ void ActiveWindowOutlineEffect::slotWindowActivated(EffectWindow *w)
     }
 
     if (m_jumpMode) {
-        if (w != m_activeWindow) {
+        const bool inWorkspaceSwitch = m_switchingWorkspaceView
+            || (m_workspaceSwitchGraceTimer.isValid() && m_workspaceSwitchGraceTimer.elapsed() < 250);
+        if (!inWorkspaceSwitch && w != m_activeWindow) {
             m_hudPrevActiveWindow = m_activeWindow;
             beginHudSelectionAnimation();
         }

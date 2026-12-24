@@ -1015,10 +1015,13 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
     }
 
     const bool isHudScreen = !screen || !effects || !effects->activeScreen() || screen == effects->activeScreen();
+    const bool inWorkspaceSlideGrace = m_jumpMode
+        && (m_switchingWorkspaceView || (m_workspaceSwitchGraceTimer.isValid() && m_workspaceSwitchGraceTimer.elapsed() < 550));
+    const bool hudInhibited = inhibited && !inWorkspaceSlideGrace;
 
-    if (m_tilingEditModeActive && !inhibited && isHudScreen) {
+    if (m_tilingEditModeActive && !hudInhibited && isHudScreen) {
         renderTilingEditOverlay(renderTarget, viewport);
-    } else if ((m_jumpMode || m_pinWsSelectionActive || m_crossWsActionActive) && !inhibited) {
+    } else if ((m_jumpMode || m_pinWsSelectionActive || m_crossWsActionActive) && !hudInhibited) {
         if (m_tilingPresetsModeActive) {
             if (isHudScreen) {
                 renderTilingPresetPills(renderTarget, viewport, m_tilingPresets);

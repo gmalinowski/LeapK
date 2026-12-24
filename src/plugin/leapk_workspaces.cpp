@@ -815,12 +815,16 @@ void ActiveWindowOutlineEffect::switchToWorkspaceView(int newHudViewIndex)
 
     if (wasInJumpMode) {
         m_jumpMode = true;
+        resetHudTransitionState();
         m_hudOriginWindow = effects ? effects->activeWindow() : m_activeWindow;
         m_hudSnapshotHistory = m_windowHistory;
+        m_workspaceSwitchGraceTimer.restart();
         assignJumpLetters();
         if (effects) {
             effects->addRepaintFull();
         }
+    } else {
+        m_workspaceSwitchGraceTimer.restart();
     }
 }
 

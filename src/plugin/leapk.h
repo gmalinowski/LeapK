@@ -848,7 +848,9 @@ private:
     int m_hudCurrentActiveDockIndex = -1;
     int m_hudPrevActiveDockIndex = -1;
     QPointer<EffectWindow> m_hudPrevActiveWindow;
+    QElapsedTimer m_workspaceSwitchGraceTimer;
     void beginHudSelectionAnimation();
+    void resetHudTransitionState();
 
     // Sub-Leap Disambiguation (multi-instance window disambiguation)
     bool m_subLeapActive = false;

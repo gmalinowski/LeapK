@@ -1129,6 +1129,8 @@ void ActiveWindowOutlineEffect::slotCycleHudView(int delta)
 
     switchToWorkspaceView(targetView);
 
+    resetHudTransitionState();
+    m_workspaceSwitchGraceTimer.restart();
     m_jumpLetterToWindow = assignJumpLetters();
     m_badgeTextureCache.clear();
     m_hudHeaderTexture.reset();

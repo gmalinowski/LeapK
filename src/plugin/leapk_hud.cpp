@@ -53,6 +53,22 @@ void ActiveWindowOutlineEffect::beginHudSelectionAnimation()
     updateAnimationTimer();
 }
 
+void ActiveWindowOutlineEffect::resetHudTransitionState()
+{
+    m_hudSelectAnimActive = false;
+    m_postPaintNeedsFinalAnimFrame = false;
+    m_hudPrevCardBaseRects.clear();
+    m_hudLastDrawnBaseRects.clear();
+    m_hudPrevMarkerRect = QRectF();
+    m_hudLastDrawnMarkerRect = QRectF();
+    m_hudCurrentMarkerRect = QRectF();
+    m_hudPrevActiveDockIndex = -1;
+    m_hudCurrentActiveDockIndex = -1;
+    m_hudPrevActiveWindow.clear();
+    m_hudCandidateWindow.clear();
+    m_shiftCycleActive = false;
+}
+
 static void parseBadgeConfigFromJson(OutlineBadge::BadgeConfig &cfg, int &badgePos, int &hudPos, const QJsonObject &obj)
 {
     if (obj.contains(QStringLiteral("BadgePosition"))) {
@@ -2539,15 +2555,11 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         if (showThumbOnHud) {
             const qint64 lastCap = m_lastCaptureTimestamp.value(target, 0);
             const bool hasThumbCached = m_thumbnailCache.contains(target);
-            const bool wantsCapture = !hasThumbCached || (!midHudAnim && (nowMs - lastCap >= thumbInterval));
-            if (wantsCapture) {
-                if (!midHudAnim && m_frameThumbnailCaptures < 2) {
-                    const qreal capScale = qBound<qreal>(1.0, scale * 1.25, 2.0);
-                    captureWindowThumbnail(target, renderTarget, viewport,
-                                           QSize(qRound(effCfg.hudThumbnailWidth * capScale), qRound(effCfg.hudThumbnailHeight * capScale)));
-                } else if (!hasThumbCached) {
-                    m_needsMoreThumbCaptures = true;
-                }
+            const bool wantsRefresh = hasThumbCached && !midHudAnim && (nowMs - lastCap >= thumbInterval);
+            if (!hasThumbCached || (wantsRefresh && m_frameThumbnailCaptures < 2)) {
+                const qreal capScale = qBound<qreal>(1.0, scale * 1.25, 2.0);
+                captureWindowThumbnail(target, renderTarget, viewport,
+                                       QSize(qRound(effCfg.hudThumbnailWidth * capScale), qRound(effCfg.hudThumbnailHeight * capScale)));
             }
         }
 
