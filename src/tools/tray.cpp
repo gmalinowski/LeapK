@@ -463,9 +463,74 @@ private slots:
     void onTrayActivated(QSystemTrayIcon::ActivationReason reason)
     {
         if (reason == QSystemTrayIcon::Trigger) {
+            if (!isEffectPluginLoaded()) {
+                setEffectPluginEnabled(true);
+                return;
+            }
             // Single left click: toggle outline immediately
             onToggleOutline();
         }
+    }
+
+    void onToggleEffectPlugin()
+    {
+        setEffectPluginEnabled(!isEffectPluginLoaded());
+    }
+
+    void onDisableCompletelyAndQuit()
+    {
+        setEffectPluginEnabled(false);
+        qApp->quit();
+    }
+
+    bool isEffectPluginLoaded() const
+    {
+        QDBusMessage msg = QDBusMessage::createMethodCall(
+            QStringLiteral("org.kde.KWin"),
+            QStringLiteral("/Effects"),
+            QStringLiteral("org.kde.kwin.Effects"),
+            QStringLiteral("isEffectLoaded"));
+        msg << QStringLiteral("leapk");
+        QDBusReply<bool> reply = QDBusConnection::sessionBus().call(msg, QDBus::Block, 250);
+        if (reply.isValid()) {
+            return reply.value();
+        }
+
+        auto cfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
+        cfg->reparseConfiguration();
+        KConfigGroup plugins(cfg, QStringLiteral("Plugins"));
+        return plugins.readEntry(QStringLiteral("leapkEnabled"), true);
+    }
+
+    void setEffectPluginEnabled(bool enable)
+    {
+        auto cfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
+        KConfigGroup plugins(cfg, QStringLiteral("Plugins"));
+        plugins.writeEntry(QStringLiteral("leapkEnabled"), enable);
+        if (!enable) {
+            plugins.writeEntry(QStringLiteral("active-window-outlineEnabled"), false);
+        }
+        cfg->sync();
+
+        auto callEffects = [](const QString &method, const QString &effectName) {
+            QDBusMessage m = QDBusMessage::createMethodCall(
+                QStringLiteral("org.kde.KWin"),
+                QStringLiteral("/Effects"),
+                QStringLiteral("org.kde.kwin.Effects"),
+                method);
+            m << effectName;
+            QDBusConnection::sessionBus().call(m, QDBus::Block, 500);
+        };
+
+        if (enable) {
+            callEffects(QStringLiteral("loadEffect"), QStringLiteral("leapk"));
+        } else {
+            callEffects(QStringLiteral("unloadEffect"), QStringLiteral("leapk"));
+            callEffects(QStringLiteral("unloadEffect"), QStringLiteral("active-window-outline"));
+        }
+
+        refreshStateFromConfig();
+        QTimer::singleShot(80, this, &OutlineTray::refreshStateFromConfig);
     }
 
     bool isOutlineActive() const
@@ -555,7 +620,8 @@ private slots:
 
     void refreshStateFromConfig()
     {
-        const bool enabled = isOutlineActive();
+        const bool effectLoaded = isEffectPluginLoaded();
+        const bool enabled = effectLoaded && isOutlineActive();
 
         auto cfg = KSharedConfig::openConfig(QStringLiteral("kwinrc"));
         cfg->reparseConfiguration();
@@ -581,6 +647,7 @@ private slots:
 
         if (m_actEnable) {
             const bool wasBlocked = m_actEnable->blockSignals(true);
+            m_actEnable->setEnabled(effectLoaded);
             m_actEnable->setChecked(enabled);
             m_actEnable->blockSignals(wasBlocked);
             m_actEnable->setText(enabled
@@ -588,10 +655,24 @@ private slots:
                 : QStringLiteral("✖ Enable Outline%1").arg(scSuffix));
         }
 
+        if (m_actToggleEffect) {
+            const bool wasBlocked = m_actToggleEffect->blockSignals(true);
+            m_actToggleEffect->setChecked(effectLoaded);
+            m_actToggleEffect->blockSignals(wasBlocked);
+            m_actToggleEffect->setText(effectLoaded
+                ? QStringLiteral("🔌 Disable LeapK Effect in KWin (Unload)")
+                : QStringLiteral("🔌 Enable LeapK Effect in KWin (Load)"));
+        }
+
         m_trayIcon->setIcon(createTrayIconPixmap(enabled, outlineColor));
-        const QString statusText = enabled
-            ? QStringLiteral("LeapK: Enabled\n(Click left mouse button to disable)")
-            : QStringLiteral("LeapK: Disabled\n(Click left mouse button to enable)");
+        QString statusText;
+        if (!effectLoaded) {
+            statusText = QStringLiteral("LeapK: Completely Unloaded\n(Click left mouse button to load KWin effect)");
+        } else if (enabled) {
+            statusText = QStringLiteral("LeapK: Enabled\n(Click left mouse button to disable)");
+        } else {
+            statusText = QStringLiteral("LeapK: Outline Disabled\n(Click left mouse button to enable)");
+        }
         m_trayIcon->setToolTip(statusText);
 
         updateShortcutsMenu();
@@ -714,6 +795,22 @@ private:
         m_menu->addAction(QStringLiteral("⚙️ Settings..."),
                           this, &OutlineTray::onOpenSettings);
 
+        m_menu->addSeparator();
+
+        // 6. Full Effect Disable / Quit
+        m_actToggleEffect = m_menu->addAction(
+            QStringLiteral("🔌 Disable LeapK Effect in KWin (Unload)"),
+            this, &OutlineTray::onToggleEffectPlugin);
+        m_actToggleEffect->setCheckable(true);
+
+        m_menu->addAction(
+            QStringLiteral("⏻ Disable LeapK Completely & Quit Tray"),
+            this, &OutlineTray::onDisableCompletelyAndQuit);
+
+        m_menu->addAction(
+            QStringLiteral("✖ Quit Tray Only"),
+            qApp, &QApplication::quit);
+
         m_trayIcon->setContextMenu(m_menu);
         connect(m_trayIcon, &QSystemTrayIcon::activated, this, &OutlineTray::onTrayActivated);
 
@@ -758,6 +855,7 @@ private:
     QMenu *m_menu = nullptr;
     QMenu *m_menuShortcuts = nullptr;
     QAction *m_actEnable = nullptr;
+    QAction *m_actToggleEffect = nullptr;
     QAction *m_actJump = nullptr;
     QAction *m_actRecent = nullptr;
     QAction *m_actMark = nullptr;
