@@ -356,6 +356,7 @@ private:
     void updateSearchMatches();
     void setKdeGlobalShortcutsBlocked(bool blocked);
     QString getWindowLocationString(EffectWindow *target) const;
+    QString getWindowMonitorLabel(EffectWindow *target, int *outMonitorIndex = nullptr) const;
     QList<QRectF> computeHudPillRects(const QList<QPair<QChar, EffectWindow *>> &targets,
                                       const RenderViewport &viewport,
                                       int badgeSize,

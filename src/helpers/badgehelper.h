@@ -1357,6 +1357,72 @@ inline QImage renderBadgeImage(const QChar &letter, const QColor &bgColor, const
     return renderBadgeImage(cfg, letter, bgColor, textColor, isJumpMode, effectiveSize, scale, customLabel, icon, thumbnail, QString(), false, isStashed, isPlayingAudio);
 }
 
+inline QColor monitorAccentColor(int monitorIndex)
+{
+    static const QColor palette[] = {
+        QColor(56, 189, 248),  // Monitor 1: Sky Blue
+        QColor(245, 158, 11),  // Monitor 2: Amber Gold
+        QColor(52, 211, 153),  // Monitor 3: Emerald
+        QColor(167, 139, 250), // Monitor 4: Violet
+        QColor(251, 113, 133), // Monitor 5: Coral Rose
+    };
+    const int idx = (monitorIndex >= 0) ? (monitorIndex % 5) : 0;
+    return palette[idx];
+}
+
+inline QSizeF computeMonitorPillSize(const QString &label, qreal scale)
+{
+    if (label.trimmed().isEmpty()) {
+        return QSizeF(0, 0);
+    }
+    QFont mf(QStringLiteral("sans-serif"));
+    mf.setPixelSize(qMax(8, qRound(9.5 * scale)));
+    mf.setBold(true);
+    QFontMetrics fm(mf);
+    const qreal dotD = qMax(4.0, 5.0 * scale);
+    const qreal padX = qMax(4.0, 5.0 * scale);
+    const qreal gap = qMax(3.0, 4.0 * scale);
+    const qreal w = padX + dotD + gap + fm.horizontalAdvance(label.trimmed()) + padX;
+    const qreal h = qMax<qreal>(fm.height() + 3.0 * scale, 14.0 * scale);
+    return QSizeF(w, h);
+}
+
+inline void drawMonitorPillBadge(QPainter &p, const QRectF &pillRect, const QString &label, int monitorIndex, qreal scale)
+{
+    const QString clean = label.trimmed();
+    if (clean.isEmpty() || !pillRect.isValid() || pillRect.isEmpty()) {
+        return;
+    }
+    const QColor accent = monitorAccentColor(monitorIndex);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    const qreal r = qMin(4.5 * scale, pillRect.height() / 2.0);
+    p.setBrush(QColor(10, 14, 22, 215));
+    QColor borderCol = accent;
+    borderCol.setAlpha(200);
+    p.setPen(QPen(borderCol, qMax(1.0, 1.0 * scale)));
+    p.drawRoundedRect(pillRect, r, r);
+
+    const qreal dotD = qMax(4.0, 5.0 * scale);
+    const qreal padX = qMax(4.0, 5.0 * scale);
+    const qreal gap = qMax(3.0, 4.0 * scale);
+    const QRectF dotRect(pillRect.left() + padX, pillRect.center().y() - dotD / 2.0, dotD, dotD);
+    p.setPen(Qt::NoPen);
+    p.setBrush(accent);
+    p.drawEllipse(dotRect);
+
+    QFont mf(QStringLiteral("sans-serif"));
+    mf.setPixelSize(qMax(8, qRound(9.5 * scale)));
+    mf.setBold(true);
+    p.setFont(mf);
+    p.setPen(QColor(240, 244, 250));
+    const qreal textX = dotRect.right() + gap;
+    const QRectF textRect(textX, pillRect.top(), qMax(1.0, pillRect.right() - padX - textX), pillRect.height());
+    p.drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, clean);
+    p.restore();
+}
+
 inline QSizeF computeHudPillSize(const BadgeConfig &cfg,
                                  const QString &locationText,
                                  const QString &caption,
@@ -1371,7 +1437,8 @@ inline QSizeF computeHudPillSize(const BadgeConfig &cfg,
                                  int groupCount = 0,
                                  bool isStashed = false,
                                  bool isPinned = false,
-                                 bool isPlayingAudio = false)
+                                 bool isPlayingAudio = false,
+                                 const QString &monitorLabel = QString())
 {
     Q_UNUSED(isStashed);
     Q_UNUSED(isPinned);
@@ -1499,6 +1566,11 @@ inline QSizeF computeHudPillSize(const BadgeConfig &cfg,
         const qreal hudAudioScale = qBound(0.7, cfg.activeTheme.hudCard.audioIndicatorScale > 0.0 ? cfg.activeTheme.hudCard.audioIndicatorScale : 1.0, 3.0);
         textWidth += qRound(24.0 * scale * hudAudioScale);
     }
+    const QString cleanMonitorLabel = monitorLabel.trimmed();
+    if (!cleanMonitorLabel.isEmpty() && !(isTopOrBottom && hasThumb)) {
+        const QSizeF monSz = computeMonitorPillSize(cleanMonitorLabel, scale);
+        textWidth += qRound(monSz.width() + 8.0 * scale);
+    }
 
     const QString letterFam = cfg.letterFontFamily.trimmed().isEmpty() ? QStringLiteral("sans-serif") : cfg.letterFontFamily.trimmed();
     QFont letterFont(letterFam);
@@ -1620,7 +1692,9 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
                                         bool isStashed = false,
                                         bool isPinned = false,
                                         bool isPlayingAudio = false,
-                                        bool isSelected = false)
+                                        bool isSelected = false,
+                                        const QString &monitorLabel = QString(),
+                                        int monitorIndex = -1)
 {
     Q_UNUSED(textColor);
     const int effectivePillBaseH = (badgeSize > 0) ? badgeSize : cfg.hudBadgeSize;
@@ -1748,6 +1822,11 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
     if (isPlayingAudio) {
         const qreal hudAudioScale = qBound(0.7, cfg.activeTheme.hudCard.audioIndicatorScale > 0.0 ? cfg.activeTheme.hudCard.audioIndicatorScale : 1.0, 3.0);
         textWidth += qRound(24.0 * scale * hudAudioScale);
+    }
+    const QString cleanMonitorLabel = monitorLabel.trimmed();
+    if (!cleanMonitorLabel.isEmpty() && !(isTopOrBottom && hasThumb)) {
+        const QSizeF monSz = computeMonitorPillSize(cleanMonitorLabel, scale);
+        textWidth += qRound(monSz.width() + 8.0 * scale);
     }
 
     const QString letterFam = cfg.letterFontFamily.trimmed().isEmpty() ? QStringLiteral("sans-serif") : cfg.letterFontFamily.trimmed();
@@ -2087,6 +2166,16 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
         p.setPen(tPen);
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(thumbRect, thumbRadius, thumbRadius);
+        if (!cleanMonitorLabel.isEmpty()) {
+            const QSizeF monSz = computeMonitorPillSize(cleanMonitorLabel, scale);
+            const qreal monPad = qMax(4.0, 5.0 * scale);
+            if (monSz.width() + monPad * 2.0 <= thumbRect.width() && monSz.height() + monPad * 2.0 <= thumbRect.height()) {
+                const QRectF monRect(thumbRect.right() - monPad - monSz.width(),
+                                     thumbRect.bottom() - monPad - monSz.height(),
+                                     monSz.width(), monSz.height());
+                drawMonitorPillBadge(p, monRect, cleanMonitorLabel, monitorIndex, scale);
+            }
+        }
         p.restore();
     } else {
         // Horizontal single-row pill (Left/Right, or Top/Bottom without thumbnail)
@@ -2217,6 +2306,24 @@ inline QImage renderOffscreenTargetPill(const BadgeConfig &cfg,
         const QString &hudAudioStyle = cfg.activeTheme.hudCard.audioIndicatorStyle;
         const QColor themeAudioColor = cfg.activeTheme.resolveColor(cfg.activeTheme.hudCard.audioIndicatorColor, QColor(241, 196, 15));
         drawAudioIndicator(p, spRect, hudAudioStyle, themeAudioColor, pillBg);
+    }
+
+    if (!cleanMonitorLabel.isEmpty() && !(isTopOrBottom && hasThumb)) {
+        QFontMetrics fm1(line1Font);
+        const QString l1Display = (isPinned && line1Text.startsWith(QStringLiteral("●"))) ? line1Text.mid(1).trimmed() : line1Text;
+        const int l1W = fm1.horizontalAdvance(l1Display);
+        const int dotOffset = (isPinned && line1Text.startsWith(QStringLiteral("●")))
+            ? qRound((qMax(5.0 * scale, fm1.xHeight() * 0.75) + 2.8 * scale) * 2.0 + 6.0 * scale)
+            : 0;
+        const qreal hudAudioScale = qBound(0.7, cfg.activeTheme.hudCard.audioIndicatorScale > 0.0 ? cfg.activeTheme.hudCard.audioIndicatorScale : 1.0, 3.0);
+        const qreal audioExtra = isPlayingAudio ? (qRound(qMax(18.0 * scale, fm1.xHeight() * 2.0) * hudAudioScale) + 8.0 * scale) : 0.0;
+        const QSizeF monSz = computeMonitorPillSize(cleanMonitorLabel, scale);
+        const qreal monX = textLeft + dotOffset + l1W + audioExtra + 8.0 * scale;
+        const qreal monY = line2Text.isEmpty()
+            ? ((pillH - monSz.height()) / 2.0)
+            : qRound(textCenterY - fm1.height() * 0.95 + (fm1.height() - monSz.height()) / 2.0);
+        const QRectF monRect(monX, monY, monSz.width(), monSz.height());
+        drawMonitorPillBadge(p, monRect, cleanMonitorLabel, monitorIndex, scale);
     }
 
     // Redraw themed card border on top to guarantee clean, sharp edges

@@ -1014,11 +1014,15 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
         }
     }
 
-    if (m_tilingEditModeActive && !inhibited) {
+    const bool isHudScreen = !screen || !effects || !effects->activeScreen() || screen == effects->activeScreen();
+
+    if (m_tilingEditModeActive && !inhibited && isHudScreen) {
         renderTilingEditOverlay(renderTarget, viewport);
     } else if ((m_jumpMode || m_pinWsSelectionActive || m_crossWsActionActive) && !inhibited) {
         if (m_tilingPresetsModeActive) {
-            renderTilingPresetPills(renderTarget, viewport, m_tilingPresets);
+            if (isHudScreen) {
+                renderTilingPresetPills(renderTarget, viewport, m_tilingPresets);
+            }
         } else {
             const int jumpH = m_badgeConfig.jumpBadgeSize;
         const QRectF screenRect = viewport.renderRect();
@@ -1261,9 +1265,17 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
             }
         }
 
-        QList<QRectF> hudRects = computeAllHudCollisionRects(offscreenTargets, viewport, m_badgeConfig.hudBadgeSize, m_badgeConfig, dividerAfterIndex);
+        QList<QRectF> hudRects = isHudScreen
+            ? computeAllHudCollisionRects(offscreenTargets, viewport, m_badgeConfig.hudBadgeSize, m_badgeConfig, dividerAfterIndex)
+            : QList<QRectF>();
 
-        m_hudOnscreenBadgeRects.clear();
+        for (auto it = m_hudOnscreenBadgeRects.begin(); it != m_hudOnscreenBadgeRects.end(); ) {
+            if (!it->second || it->second->isDeleted() || screenRect.contains(it->first.center())) {
+                it = m_hudOnscreenBadgeRects.erase(it);
+            } else {
+                ++it;
+            }
+        }
         EffectWindow *selectedSearchTarget = (m_searchModeActive && !m_searchMatches.isEmpty() && m_searchSelectedIndex >= 0 && m_searchSelectedIndex < m_searchMatches.size())
             ? reinterpret_cast<EffectWindow *>(m_searchMatches.at(m_searchSelectedIndex).windowPtr)
             : nullptr;
@@ -1371,7 +1383,9 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
                         const auto offPair = qMakePair(letter, target);
                         if (!offscreenTargets.contains(offPair)) {
                             offscreenTargets.append(offPair);
-                            hudRects = computeAllHudCollisionRects(offscreenTargets, viewport, m_badgeConfig.hudBadgeSize, m_badgeConfig, dividerAfterIndex);
+                            if (isHudScreen) {
+                                hudRects = computeAllHudCollisionRects(offscreenTargets, viewport, m_badgeConfig.hudBadgeSize, m_badgeConfig, dividerAfterIndex);
+                            }
                         }
                     }
                     continue;
@@ -1385,44 +1399,46 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
             m_hudOnscreenBadgeRects.append(qMakePair(badgeRect, target));
         }
 
-        if (!offscreenTargets.isEmpty()) {
-            renderOffscreenJumpTargets(renderTarget, viewport, offscreenTargets, m_badgeConfig.hudBadgeSize, dividerAfterIndex);
-        } else {
-            const QRectF hintRect = renderHudHintBar(renderTarget, viewport, QRectF());
-            renderHudModeHeader(renderTarget, viewport, QRectF(), hintRect);
+        if (isHudScreen) {
+            if (!offscreenTargets.isEmpty()) {
+                renderOffscreenJumpTargets(renderTarget, viewport, offscreenTargets, m_badgeConfig.hudBadgeSize, dividerAfterIndex);
+            } else {
+                const QRectF hintRect = renderHudHintBar(renderTarget, viewport, QRectF());
+                renderHudModeHeader(renderTarget, viewport, QRectF(), hintRect);
+            }
+
+            if (m_hudMetaHeld && !m_metaSpaceTraverseActive) {
+                renderHudMetaOverlay(renderTarget, viewport);
+            }
+
+            if (m_crossWsActionActive) {
+                renderHudCrossWsActionOverlay(renderTarget, viewport);
+            }
+
+            if (m_pinWsSelectionActive) {
+                renderHudPinWsSelectionOverlay(renderTarget, viewport);
+            }
+
+            if (m_nerdStatsActive) {
+                renderHudNerdStatsOverlay(renderTarget, viewport);
+            }
+        }
         }
 
-        if (m_hudMetaHeld && !m_metaSpaceTraverseActive) {
-            renderHudMetaOverlay(renderTarget, viewport);
-        }
-
-        if (m_crossWsActionActive) {
-            renderHudCrossWsActionOverlay(renderTarget, viewport);
-        }
-
-        if (m_pinWsSelectionActive) {
-            renderHudPinWsSelectionOverlay(renderTarget, viewport);
-        }
-
-        if (m_nerdStatsActive) {
-            renderHudNerdStatsOverlay(renderTarget, viewport);
-        }
-        }
-
-        if (isKeyboardOverlayActive() && !m_searchModeActive && !m_tilingPresetsModeActive && !m_crossWsActionActive && !m_pinWsSelectionActive) {
+        if (isHudScreen && isKeyboardOverlayActive() && !m_searchModeActive && !m_tilingPresetsModeActive && !m_crossWsActionActive && !m_pinWsSelectionActive) {
             renderKeyboardArrowsOverlay(renderTarget, viewport);
         }
     }
 
-    if (m_badgePreviewActive && !inhibited) {
+    if (m_badgePreviewActive && !inhibited && isHudScreen) {
         renderBadgePreview(renderTarget, viewport);
     }
 
-    if (m_tilingToastTimer.isValid() && m_tilingToastTimer.elapsed() < 4500 && !m_tilingToastMessage.isEmpty() && !inhibited) {
+    if (m_tilingToastTimer.isValid() && m_tilingToastTimer.elapsed() < 4500 && !m_tilingToastMessage.isEmpty() && !inhibited && isHudScreen) {
         renderTilingToast(renderTarget, viewport);
     }
 
-    if (m_rhythmStateActive && !m_pinWsSelectionActive && !m_crossWsActionActive && !inhibited) {
+    if (m_rhythmStateActive && !m_pinWsSelectionActive && !m_crossWsActionActive && !inhibited && isHudScreen) {
         const QRectF screenRect = viewport.renderRect();
         const QPointF toastCenter(screenRect.center().x(), screenRect.bottom() - 65.0);
         const QString originName = (m_rhythmOriginWorkspace >= 1 && m_rhythmOriginWorkspace <= m_workspaces.size())
@@ -1450,7 +1466,7 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
         renderFloatingPill(renderTarget, viewport, msg, toastCenter, QColor(20, 26, 36, 235), QColor(0, 195, 255), 11, screenRect.width() - 80.0);
     }
 
-    if (m_sendWsModeActive && !m_pinWsSelectionActive && m_pinTargetWindow && !m_pinTargetWindow->isDeleted() && !inhibited) {
+    if (m_sendWsModeActive && !m_pinWsSelectionActive && m_pinTargetWindow && !m_pinTargetWindow->isDeleted() && !inhibited && isHudScreen) {
         const QRectF screenRect = viewport.renderRect();
         const QPointF toastCenter(screenRect.center().x(), screenRect.top() + 82.0);
 
@@ -1491,7 +1507,7 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
         renderFloatingPill(renderTarget, viewport, msg, toastCenter, QColor(20, 26, 36, 245), pillBorder, 11, screenRect.width() - 80.0);
     }
 
-    if (m_jumpMode && m_invalidJumpKeyTimer.isValid() && m_invalidJumpKeyTimer.elapsed() < 1200 && !inhibited) {
+    if (m_jumpMode && m_invalidJumpKeyTimer.isValid() && m_invalidJumpKeyTimer.elapsed() < 1200 && !inhibited && isHudScreen) {
         const QRectF screenRect = viewport.renderRect();
         const QPointF toastCenter(screenRect.center().x(), screenRect.top() + 70.0);
         const QString msg = QStringLiteral("⚠ No window assigned to '%1' — Press a valid letter or Esc").arg(m_invalidJumpKey);

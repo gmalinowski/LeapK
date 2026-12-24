@@ -2018,6 +2018,76 @@ void testHudUniformGridAndActiveElevation()
     std::cout << "testHudUniformGridAndActiveElevation PASSED\n";
 }
 
+void testHudMonitorLabelAndHighlightOverlay()
+{
+    OutlineBadge::BadgeConfig cfg;
+    cfg.hudShowThumbnail = true;
+    cfg.hudThumbnailWidth = 160;
+    cfg.hudThumbnailHeight = 96;
+    cfg.hudPosition = 0;
+
+    QImage mockThumb(160, 96, QImage::Format_RGBA8888);
+    mockThumb.fill(QColor(20, 28, 40));
+
+    const QSizeF szNoMon = OutlineBadge::computeHudPillSize(cfg, QStringLiteral("Current Desktop"), QStringLiteral("Browser"),
+                                                             36, 1.0, QString(), false, true, mockThumb.size(),
+                                                             QString(), false, 0, false, false, false, QString());
+    const QSizeF szWithMon = OutlineBadge::computeHudPillSize(cfg, QStringLiteral("Current Desktop"), QStringLiteral("Browser"),
+                                                               36, 1.0, QString(), false, true, mockThumb.size(),
+                                                               QString(), false, 0, false, false, false, QStringLiteral("M2 · DP-1"));
+    assert(qRound(szWithMon.width()) == qRound(szNoMon.width()));
+    assert(qRound(szWithMon.height()) == qRound(szNoMon.height()));
+
+    const QImage thumbCard = OutlineBadge::renderOffscreenTargetPill(
+        cfg, QLatin1Char('V'), QColor(35, 38, 41), Qt::white,
+        QStringLiteral("Current Desktop"), QStringLiteral("Browser"), 36, 1.0, QString(),
+        QIcon(), mockThumb, false, QString(), false, 0, false, false, false, false,
+        QStringLiteral("M2 · DP-1"), 1);
+    assert(!thumbCard.isNull());
+    assert(thumbCard.width() == qRound(szWithMon.width()));
+    assert(thumbCard.height() == qRound(szWithMon.height()));
+
+    // Verify amber accent pixel for monitor index 1 was drawn in the bottom-right thumbnail corner
+    bool foundAmberMonitorPixel = false;
+    for (int y = thumbCard.height() - 40; y < thumbCard.height() - 6; ++y) {
+        for (int x = thumbCard.width() - 95; x < thumbCard.width() - 6; ++x) {
+            const QColor col = thumbCard.pixelColor(x, y);
+            if (col.red() > 210 && col.green() > 130 && col.blue() < 50 && col.alpha() > 180) {
+                foundAmberMonitorPixel = true;
+                break;
+            }
+        }
+        if (foundAmberMonitorPixel) break;
+    }
+    assert(foundAmberMonitorPixel);
+
+    // Compact card without thumbnail widens cleanly to host the inline monitor pill
+    OutlineBadge::BadgeConfig compactCfg = cfg;
+    compactCfg.hudShowThumbnail = false;
+    const QSizeF compactNoMon = OutlineBadge::computeHudPillSize(compactCfg, QStringLiteral("Current Desktop"), QStringLiteral("Terminal"),
+                                                                  32, 1.0, QString(), false, false, QSize(),
+                                                                  QString(), false, 0, false, false, false, QString());
+    const QSizeF compactWithMon = OutlineBadge::computeHudPillSize(compactCfg, QStringLiteral("Current Desktop"), QStringLiteral("Terminal"),
+                                                                    32, 1.0, QString(), false, false, QSize(),
+                                                                    QString(), false, 0, false, false, false, QStringLiteral("M1 · eDP-1"));
+    assert(compactWithMon.width() > compactNoMon.width());
+    const QImage compactCard = OutlineBadge::renderOffscreenTargetPill(
+        compactCfg, QLatin1Char('T'), QColor(35, 38, 41), Qt::white,
+        QStringLiteral("Current Desktop"), QStringLiteral("Terminal"), 32, 1.0, QString(),
+        QIcon(), QImage(), false, QString(), false, 0, false, false, false, false,
+        QStringLiteral("M1 · eDP-1"), 0);
+    assert(compactCard.width() == qRound(compactWithMon.width()));
+
+    // Verify GPU selection highlight overlay dimensions and transparent center
+    const QImage hl = OutlineBadge::renderHudCardHighlightOverlay(szWithMon, cfg, 1.0);
+    assert(!hl.isNull());
+    assert(hl.width() == qRound(szWithMon.width()));
+    assert(hl.height() == qRound(szWithMon.height()));
+    assert(hl.pixelColor(hl.width() / 2, hl.height() / 2).alpha() == 0);
+
+    std::cout << "testHudMonitorLabelAndHighlightOverlay PASSED\n";
+}
+
 int main(int argc, char *argv[])
 {
     QGuiApplication app(argc, argv);
@@ -2056,6 +2126,7 @@ int main(int argc, char *argv[])
     testFixedLetterColorsInBadges();
     testMultiInstanceWindowGrouping();
     testHudUniformGridAndActiveElevation();
+    testHudMonitorLabelAndHighlightOverlay();
 
     std::cout << "All badge tests passed successfully." << std::endl;
     return 0;

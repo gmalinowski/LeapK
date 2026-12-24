@@ -2054,6 +2054,49 @@ QString ActiveWindowOutlineEffect::getWindowLocationString(EffectWindow *target)
     return loc;
 }
 
+QString ActiveWindowOutlineEffect::getWindowMonitorLabel(EffectWindow *target, int *outMonitorIndex) const
+{
+    if (!effects || !target || target->isDeleted()) {
+        return QString();
+    }
+    const auto screens = effects->screens();
+    if (screens.size() <= 1) {
+        return QString();
+    }
+
+    OutlineOutput *winScreen = target->screen();
+    if (!winScreen) {
+        winScreen = effects->screenAt(target->frameGeometry().center().toPoint());
+    }
+
+    int idx = winScreen ? screens.indexOf(winScreen) : -1;
+    if (idx < 0 && winScreen) {
+        for (int i = 0; i < screens.size(); ++i) {
+            if (screens.at(i) && screens.at(i)->name() == winScreen->name()) {
+                idx = i;
+                break;
+            }
+        }
+    }
+    if (idx < 0) {
+        idx = 0;
+    }
+    if (outMonitorIndex) {
+        *outMonitorIndex = idx;
+    }
+
+    QString name = winScreen ? winScreen->name().trimmed() : QString();
+    if (name.startsWith(QStringLiteral("HDMI-A-"), Qt::CaseInsensitive)) {
+        name = QStringLiteral("HDMI-") + name.mid(7);
+    }
+    if (name.size() > 10) {
+        name = name.left(10);
+    }
+    return name.isEmpty()
+        ? QStringLiteral("M%1").arg(idx + 1)
+        : QStringLiteral("M%1 · %2").arg(idx + 1).arg(name);
+}
+
 QList<QRectF> ActiveWindowOutlineEffect::computeHudPillRects(
     const QList<QPair<QChar, EffectWindow *>> &targets,
     const RenderViewport &viewport,
@@ -2107,6 +2150,8 @@ QList<QRectF> ActiveWindowOutlineEffect::computeHudPillRects(
         const bool isStashed = isWindowInStash(target);
         const bool isPinned = isWindowPinned(target);
         const bool isPlayingAudio = m_audioTracker.isWindowPlaying(target->pid(), target->caption(), target->windowClass());
+        int monitorIndex = -1;
+        const QString monitorLabel = getWindowMonitorLabel(target, &monitorIndex);
 
         const quint64 cfgThemeHash = static_cast<quint64>(qHash(effCfg.activeThemeId))
             ^ (static_cast<quint64>(qHash(effCfg.activeThemeParamsJson)) << 1);
@@ -2116,6 +2161,7 @@ QList<QRectF> ActiveWindowOutlineEffect::computeHudPillRects(
         mixHash64(szKey, static_cast<quint64>(qHash(caption)));
         mixHash64(szKey, static_cast<quint64>(qHash(customLabel)));
         mixHash64(szKey, static_cast<quint64>(qHash(recentKey)));
+        mixHash64(szKey, static_cast<quint64>(qHash(monitorLabel)));
         mixHash64(szKey, static_cast<quint64>(badgeSize));
         mixHash64(szKey, static_cast<quint64>(qRound(scale * 100.0)));
         mixHash64(szKey, static_cast<quint64>(m_hudThumbnailMode & 3));
@@ -2134,7 +2180,7 @@ QList<QRectF> ActiveWindowOutlineEffect::computeHudPillRects(
         } else {
             const QSizeF sz = OutlineBadge::computeHudPillSize(effCfg, loc, caption, badgeSize, scale,
                                                                customLabel, hasIcon, hasThumb, thumbSize,
-                                                               recentKey, isRecent, 0, isStashed, isPinned, isPlayingAudio);
+                                                               recentKey, isRecent, 0, isStashed, isPinned, isPlayingAudio, monitorLabel);
             if (m_hudPillSizeCache.size() >= 192) {
                 m_hudPillSizeCache.clear();
             }
@@ -2505,6 +2551,9 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
             }
         }
 
+        int monitorIndex = -1;
+        const QString monitorLabel = getWindowMonitorLabel(target, &monitorIndex);
+
         // Card texture itself is rendered in neutral (non-selected) state so switching selection
         // across thumbnail cards hits m_hudCardTextureCache 100% with zero CPU QPainter rebuilds.
         // Active highlight border & inner bevel are composited separately on GPU with easeOut alpha.
@@ -2517,6 +2566,8 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         mixHash64(cardKey, static_cast<quint64>(qHash(caption)));
         mixHash64(cardKey, static_cast<quint64>(qHash(customLabel)));
         mixHash64(cardKey, static_cast<quint64>(qHash(recentKey)));
+        mixHash64(cardKey, static_cast<quint64>(qHash(monitorLabel)));
+        mixHash64(cardKey, static_cast<quint64>(monitorIndex + 2));
         mixHash64(cardKey, static_cast<quint64>(badgeSize));
         mixHash64(cardKey, static_cast<quint64>(qRound(scale * 100.0)));
         mixHash64(cardKey, static_cast<quint64>(groupCount));
@@ -2540,7 +2591,7 @@ void ActiveWindowOutlineEffect::renderOffscreenJumpTargets(const RenderTarget &r
         const QImage thumbnail = showThumbOnHud ? m_thumbnailCache.value(target) : QImage();
 
         const QImage img = OutlineBadge::renderOffscreenTargetPill(effCfg, letter, bgCol, textCol, loc, caption, badgeSize, scale, customLabel,
-                                                                   icon, thumbnail, isMarked, recentKey, isRecent, groupCount, isStashed, isPinned, isPlayingAudio, false);
+                                                                   icon, thumbnail, isMarked, recentKey, isRecent, groupCount, isStashed, isPinned, isPlayingAudio, false, monitorLabel, monitorIndex);
         auto uploaded = GLTexture::upload(img);
         if (!uploaded) {
             continue;
