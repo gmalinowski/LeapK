@@ -717,6 +717,9 @@ private:
     bool m_closeWindowModeActive = false;
     bool m_pinModeActive = false;
     bool m_hudMetaHeld = false;
+    bool m_hudMetaShortcutUsed = false;
+    QElapsedTimer m_hudMetaPressTimer;
+    QTimer *m_hudMetaOverlayDelayTimer = nullptr;
     mutable std::shared_ptr<GLTexture> m_hudMetaOverlayTexture;
     mutable qint64 m_hudMetaOverlayCacheKey = -1;
     QSet<EffectWindow *> m_stashedWindows;
@@ -825,6 +828,8 @@ private:
     QChar m_invalidJumpKey;
     QElapsedTimer m_invalidJumpKeyTimer;
     void triggerInvalidKeyFeedback(const QChar &key);
+    void confirmHudSelection(int triggerKey = Qt::Key_Return);
+    void scheduleHudMetaOverlayRefresh();
     bool m_globalShortcutsBlocked = false;
     bool m_mouseIntercepting = false;
     bool m_keyboardGrabActive = false;

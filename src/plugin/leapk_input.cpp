@@ -9,6 +9,75 @@
 namespace KWin
 {
 
+void ActiveWindowOutlineEffect::scheduleHudMetaOverlayRefresh()
+{
+    if (!m_hudMetaOverlayDelayTimer) {
+        m_hudMetaOverlayDelayTimer = new QTimer(this);
+        m_hudMetaOverlayDelayTimer->setSingleShot(true);
+        connect(m_hudMetaOverlayDelayTimer, &QTimer::timeout, this, [this]() {
+            if (m_jumpMode && m_hudMetaHeld && !m_metaSpaceTraverseActive && effects) {
+                effects->addRepaintFull();
+            }
+        });
+    }
+    m_hudMetaOverlayDelayTimer->start(220);
+}
+
+void ActiveWindowOutlineEffect::confirmHudSelection(int triggerKey)
+{
+    if (m_searchModeActive) {
+        if (!m_searchMatches.isEmpty() && m_searchSelectedIndex >= 0 && m_searchSelectedIndex < m_searchMatches.size()) {
+            EffectWindow *target = reinterpret_cast<EffectWindow *>(m_searchMatches.at(m_searchSelectedIndex).windowPtr);
+            if (target && !target->isDeleted()) {
+                activateJumpTargetWindow(target, triggerKey);
+                return;
+            }
+        }
+        cancelJumpMode(triggerKey);
+        return;
+    }
+
+    if (m_shiftCycleActive || (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())) {
+        m_shiftCycleActive = false;
+        EffectWindow *target = (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())
+            ? m_hudCandidateWindow.data() : nullptr;
+        m_hudCandidateWindow = nullptr;
+        if (target) {
+            activateJumpTargetWindow(target, triggerKey);
+        } else {
+            cancelJumpMode(triggerKey);
+        }
+        return;
+    }
+
+    if (m_metaSpaceTraverseActive) {
+        m_metaSpaceTraverseActive = false;
+        slotCommitHistoryNavigation();
+        warpCursorToWindow(m_activeWindow);
+        cancelJumpMode(triggerKey);
+        return;
+    }
+
+    // When there is only one card/badge to choose in HUD, confirm selects it!
+    if (m_jumpLetterToWindow.size() == 1) {
+        const QChar keyChar = m_jumpLetterToWindow.firstKey();
+        if (m_groupJumpLetters.contains(keyChar) && m_groupJumpLetters.value(keyChar).size() > 1) {
+            enterSubLeapForGroup(keyChar, m_groupJumpLetters.value(keyChar));
+            return;
+        }
+        EffectWindow *target = m_jumpLetterToWindow.first();
+        if (target && !target->isDeleted()) {
+            if (handleSuperJumpCrossWorkspaceSelection(target, triggerKey, keyChar)) {
+                return;
+            }
+            activateJumpTargetWindow(target, triggerKey);
+            return;
+        }
+    }
+
+    cancelJumpMode(triggerKey);
+}
+
 void ActiveWindowOutlineEffect::toggleSuperJumpMode()
 {
     if (m_tilingPresetsModeActive) {
@@ -1391,7 +1460,18 @@ void ActiveWindowOutlineEffect::slotTriggerJumpMode()
     m_shiftCycleActive = false;
     m_isHistoryNavigating = false;
     m_hudCandidateWindow = nullptr;
-    m_hudMetaHeld = (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier) != 0;
+    const bool metaInitiallyHeld = (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier) != 0;
+    m_hudMetaHeld = metaInitiallyHeld;
+    m_hudMetaShortcutUsed = metaInitiallyHeld;
+    if (metaInitiallyHeld) {
+        m_hudMetaPressTimer.restart();
+        scheduleHudMetaOverlayRefresh();
+    } else {
+        m_hudMetaPressTimer.invalidate();
+        if (m_hudMetaOverlayDelayTimer) {
+            m_hudMetaOverlayDelayTimer->stop();
+        }
+    }
     m_hudMetaOverlayTexture.reset();
     m_hudMetaOverlayCacheKey = -1;
     m_tilingPresetsModeActive = false;
@@ -1568,6 +1648,11 @@ void ActiveWindowOutlineEffect::cancelJumpMode(int keyToRelease)
     m_isHistoryNavigating = false;
     m_hudCandidateWindow = nullptr;
     m_hudMetaHeld = false;
+    m_hudMetaShortcutUsed = false;
+    m_hudMetaPressTimer.invalidate();
+    if (m_hudMetaOverlayDelayTimer) {
+        m_hudMetaOverlayDelayTimer->stop();
+    }
     m_hudMetaOverlayTexture.reset();
     m_hudMetaOverlayCacheKey = -1;
     m_tilingPresetsModeActive = false;
@@ -2174,9 +2259,18 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     };
 
     if (e->type() == QEvent::KeyRelease) {
+        if (e->isAutoRepeat()) {
+            return;
+        }
         if (isMetaKey(e->key()) || !(e->modifiers() & Qt::MetaModifier)) {
             if (m_metaSpaceTraverseActive) {
                 m_metaSpaceTraverseActive = false;
+                m_hudMetaHeld = false;
+                m_hudMetaShortcutUsed = false;
+                m_hudMetaPressTimer.invalidate();
+                if (m_hudMetaOverlayDelayTimer) {
+                    m_hudMetaOverlayDelayTimer->stop();
+                }
                 slotCommitHistoryNavigation();
                 warpCursorToWindow(m_activeWindow);
                 cancelJumpMode();
@@ -2186,7 +2280,20 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
                 return;
             }
             if (m_hudMetaHeld) {
+                const qint64 heldMs = m_hudMetaPressTimer.isValid() ? m_hudMetaPressTimer.elapsed() : 9999;
+                const bool wasShortCleanTap = isMetaKey(e->key()) && !m_hudMetaShortcutUsed && (heldMs < 220);
                 m_hudMetaHeld = false;
+                m_hudMetaShortcutUsed = false;
+                m_hudMetaPressTimer.invalidate();
+                if (m_hudMetaOverlayDelayTimer) {
+                    m_hudMetaOverlayDelayTimer->stop();
+                }
+                const bool inModalSubmode = m_crossWsActionActive || m_pinWsSelectionActive
+                    || m_sendWsModeActive || m_tilingEditModeActive || m_tilingPresetsModeActive;
+                if (wasShortCleanTap && m_jumpMode && !inModalSubmode) {
+                    confirmHudSelection(0);
+                    return;
+                }
                 if (effects) {
                     effects->addRepaintFull();
                 }
@@ -2727,11 +2834,14 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     case Qt::Key_Meta:
     case Qt::Key_Super_L:
     case Qt::Key_Super_R:
+        if (e->isAutoRepeat()) {
+            return;
+        }
         if (!m_hudMetaHeld) {
             m_hudMetaHeld = true;
-            if (effects) {
-                effects->addRepaintFull();
-            }
+            m_hudMetaShortcutUsed = false;
+            m_hudMetaPressTimer.restart();
+            scheduleHudMetaOverlayRefresh();
         }
         if (m_jumpTimeoutTimer && m_badgeTimeout > 0) {
             m_jumpTimeoutTimer->start(m_badgeTimeout * 1000);
@@ -2742,12 +2852,12 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     }
 
     const Qt::KeyboardModifiers mods = e->modifiers();
-    if (mods & Qt::MetaModifier) {
+    if ((mods & Qt::MetaModifier) || m_hudMetaHeld) {
+        m_hudMetaShortcutUsed = true;
         if (!m_hudMetaHeld) {
             m_hudMetaHeld = true;
-            if (effects) {
-                effects->addRepaintFull();
-            }
+            m_hudMetaPressTimer.restart();
+            scheduleHudMetaOverlayRefresh();
         }
     }
     const bool isShift = (mods & Qt::ShiftModifier);
@@ -3709,45 +3819,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
     }
 
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {
-        if (m_shiftCycleActive || (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())) {
-            m_shiftCycleActive = false;
-            EffectWindow *target = (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())
-                ? m_hudCandidateWindow.data() : nullptr;
-            m_hudCandidateWindow = nullptr;
-            if (target) {
-                activateJumpTargetWindow(target, e->key());
-            } else {
-                cancelJumpMode(e->key());
-            }
-            return;
-        }
-
-        if (m_metaSpaceTraverseActive) {
-            m_metaSpaceTraverseActive = false;
-            slotCommitHistoryNavigation();
-            warpCursorToWindow(m_activeWindow);
-            cancelJumpMode(e->key());
-            return;
-        }
-
-        // When there is only one card/badge to choose in HUD, Enter selects it!
-        if (m_jumpLetterToWindow.size() == 1) {
-            const QChar keyChar = m_jumpLetterToWindow.firstKey();
-            if (m_groupJumpLetters.contains(keyChar) && m_groupJumpLetters.value(keyChar).size() > 1) {
-                enterSubLeapForGroup(keyChar, m_groupJumpLetters.value(keyChar));
-                return;
-            }
-            EffectWindow *target = m_jumpLetterToWindow.first();
-            if (target && !target->isDeleted()) {
-                if (handleSuperJumpCrossWorkspaceSelection(target, e->key(), keyChar)) {
-                    return;
-                }
-                activateJumpTargetWindow(target, e->key());
-                return;
-            }
-        }
-
-        cancelJumpMode(e->key());
+        confirmHudSelection(e->key());
         return;
     }
 

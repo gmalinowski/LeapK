@@ -1410,7 +1410,8 @@ void ActiveWindowOutlineEffect::paintScreen(const RenderTarget &renderTarget,
                 renderHudModeHeader(renderTarget, viewport, QRectF(), hintRect);
             }
 
-            if (m_hudMetaHeld && !m_metaSpaceTraverseActive) {
+            if (m_hudMetaHeld && !m_metaSpaceTraverseActive
+                && m_hudMetaPressTimer.isValid() && m_hudMetaPressTimer.elapsed() >= 220) {
                 renderHudMetaOverlay(renderTarget, viewport);
             }
 
