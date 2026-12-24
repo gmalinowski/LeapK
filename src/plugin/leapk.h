@@ -224,7 +224,7 @@ private Q_SLOTS:
     void slotPrevRecentWindow();
     void slotNextRecentWindow();
     void slotCommitHistoryNavigation();
-    void traverseRecentWindows(int direction);
+    void traverseRecentWindows(int direction, bool commitOnMetaRelease = true);
     void slotAnimationTick();
     void slotMprisPropertiesChanged(const QString &interfaceName,
                                    const QVariantMap &changedProperties,

@@ -1345,7 +1345,7 @@ void ActiveWindowOutlineEffect::slotTriggerJumpMode()
         const bool metaHeld = (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier) != 0;
         if (metaHeld || m_hudMetaHeld) {
             const bool isShift = (QGuiApplication::queryKeyboardModifiers() & Qt::ShiftModifier) != 0;
-            traverseRecentWindows(isShift ? -1 : 1);
+            traverseRecentWindows(isShift ? -1 : 1, true);
             return;
         }
         cancelJumpMode(Qt::Key_Space);
@@ -1389,6 +1389,7 @@ void ActiveWindowOutlineEffect::slotTriggerJumpMode()
     m_pinModeActive = false;
     m_metaSpaceTraverseActive = false;
     m_shiftCycleActive = false;
+    m_isHistoryNavigating = false;
     m_hudCandidateWindow = nullptr;
     m_hudMetaHeld = (QGuiApplication::queryKeyboardModifiers() & Qt::MetaModifier) != 0;
     m_hudMetaOverlayTexture.reset();
@@ -1564,6 +1565,7 @@ void ActiveWindowOutlineEffect::cancelJumpMode(int keyToRelease)
     m_pinModeActive = false;
     m_metaSpaceTraverseActive = false;
     m_shiftCycleActive = false;
+    m_isHistoryNavigating = false;
     m_hudCandidateWindow = nullptr;
     m_hudMetaHeld = false;
     m_hudMetaOverlayTexture.reset();
@@ -3687,7 +3689,7 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
         return;
     }
 
-    if (m_superJumpActive && (e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Space || (isMetaOnly && e->key() == Qt::Key_Space))) {
+    if (m_superJumpActive && (e->key() == Qt::Key_Backspace || (isMetaOnly && e->key() == Qt::Key_Space))) {
         exitSuperJumpMode();
         return;
     }
@@ -3699,24 +3701,11 @@ void ActiveWindowOutlineEffect::grabbedKeyboardEvent(QKeyEvent *e)
 
     const bool isMetaHeld = (mods & Qt::MetaModifier) || m_hudMetaHeld;
     if (e->key() == Qt::Key_Space) {
-        if (isMetaHeld) {
-            traverseRecentWindows(isShift ? -1 : 1);
-            return;
-        } else if (m_shiftCycleActive || (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())) {
-            m_shiftCycleActive = false;
-            EffectWindow *target = (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())
-                ? m_hudCandidateWindow.data() : nullptr;
-            m_hudCandidateWindow = nullptr;
-            if (target) {
-                activateJumpTargetWindow(target, e->key());
-            } else {
-                cancelJumpMode(e->key());
-            }
-            return;
-        } else {
-            cancelJumpMode(e->key());
-            return;
+        traverseRecentWindows(isShift ? -1 : 1, isMetaHeld);
+        if (!isMetaHeld && m_jumpTimeoutTimer && m_badgeTimeout > 0) {
+            m_jumpTimeoutTimer->start(m_badgeTimeout * 1000);
         }
+        return;
     }
 
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) {

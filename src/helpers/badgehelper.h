@@ -4849,7 +4849,7 @@ inline QImage renderHudMetaOverlayImage(qreal scale,
     const bool isThumbActive = (thumbnailMode == 1);
 
     const QList<CheatItem> items = {
-        {QStringLiteral("Meta+Space"), QStringLiteral("Traverse Recent"), QStringLiteral("Hold Meta, tap Space / Shift+Space to cycle recent windows (Alt+Tab)"), isTraverseRecent, QColor(46, 204, 113), QString()},
+        {QStringLiteral("Space / Shift+Space"), QStringLiteral("Traverse Recent"), QStringLiteral("Cycle recent windows (Alt+Tab style), Enter to confirm or hold Meta+Space"), isTraverseRecent, QColor(46, 204, 113), QString()},
         {QStringLiteral("Meta+A"), QStringLiteral("Global Scope"), QStringLiteral("Global Scope (All Workspaces + Stash)"), isSuperJump, QColor(0, 195, 255), QString()},
         {QStringLiteral("Meta+S"), QStringLiteral("Stash Mode"), QStringLiteral("Drawer for stashing / un-stashing windows"), isStashMode, QColor(46, 204, 113), QString()},
         {QStringLiteral("Meta+Q"), QStringLiteral("Close Mode"), QStringLiteral("Batch close windows with red badges"), isCloseMode, QColor(231, 76, 60), QString()},

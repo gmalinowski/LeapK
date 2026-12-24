@@ -1914,7 +1914,7 @@ void ActiveWindowOutlineEffect::slotCommitHistoryNavigation()
     }
 }
 
-void ActiveWindowOutlineEffect::traverseRecentWindows(int direction)
+void ActiveWindowOutlineEffect::traverseRecentWindows(int direction, bool commitOnMetaRelease)
 {
     for (auto it = m_windowHistory.begin(); it != m_windowHistory.end(); ) {
         if (!(*it) || (*it)->isDeleted()) {
@@ -1934,8 +1934,13 @@ void ActiveWindowOutlineEffect::traverseRecentWindows(int direction)
         }
     }
 
-    if (!m_metaSpaceTraverseActive) {
-        m_metaSpaceTraverseActive = true;
+    const bool alreadyTraversing = m_metaSpaceTraverseActive || (m_shiftCycleActive && m_isHistoryNavigating);
+    if (!alreadyTraversing) {
+        if (commitOnMetaRelease) {
+            m_metaSpaceTraverseActive = true;
+        } else {
+            m_shiftCycleActive = true;
+        }
         m_isHistoryNavigating = true;
         if (m_historyCommitTimer && m_historyCommitTimer->isActive()) {
             m_historyCommitTimer->stop();
@@ -1947,25 +1952,61 @@ void ActiveWindowOutlineEffect::traverseRecentWindows(int direction)
             m_windowHistory.prepend(m_activeWindow);
         }
         m_historyNavIndex = 0;
+    } else if (commitOnMetaRelease) {
+        m_metaSpaceTraverseActive = true;
+    } else if (!m_metaSpaceTraverseActive) {
+        m_shiftCycleActive = true;
     }
 
-    QList<EffectWindow *> validWindows;
+    QList<EffectWindow *> allValidWindows;
+    QSet<EffectWindow *> hudVisibleSet;
+    if (m_jumpMode && !commitOnMetaRelease && !m_superJumpActive) {
+        const auto &letterMap = m_subLeapActive ? m_subLeapLetterToWindow : m_jumpLetterToWindow;
+        for (auto it = letterMap.constBegin(); it != letterMap.constEnd(); ++it) {
+            if (it.value() && !it.value()->isDeleted()) {
+                hudVisibleSet.insert(it.value());
+            }
+        }
+        if (!m_subLeapActive) {
+            for (auto it = m_letterWindowGroups.constBegin(); it != m_letterWindowGroups.constEnd(); ++it) {
+                for (EffectWindow *gw : it.value()) {
+                    if (gw && !gw->isDeleted()) {
+                        hudVisibleSet.insert(gw);
+                    }
+                }
+            }
+        }
+        if (m_hudOriginWindow && !m_hudOriginWindow->isDeleted()) {
+            hudVisibleSet.insert(m_hudOriginWindow.data());
+        }
+        if (m_activeWindow && !m_activeWindow->isDeleted()) {
+            hudVisibleSet.insert(m_activeWindow);
+        }
+    }
+
+    QList<EffectWindow *> hudValidWindows;
     for (EffectWindow *w : m_windowHistory) {
         if (w && !w->isDeleted() && isEligibleOutlineWindow(w)) {
-            if (!validWindows.contains(w)) {
-                validWindows.append(w);
+            if (!allValidWindows.contains(w)) {
+                allValidWindows.append(w);
+                if (hudVisibleSet.contains(w)) {
+                    hudValidWindows.append(w);
+                }
             }
         }
     }
 
+    const QList<EffectWindow *> &validWindows = (hudValidWindows.size() >= 2) ? hudValidWindows : allValidWindows;
     if (validWindows.size() < 2) {
         return;
     }
 
     int currentValidIdx = 0;
-    if (m_historyNavIndex >= 0 && m_historyNavIndex < m_windowHistory.size()) {
-        EffectWindow *currentNavWin = m_windowHistory.at(m_historyNavIndex);
-        currentValidIdx = validWindows.indexOf(currentNavWin);
+    EffectWindow *anchorWin = (m_hudCandidateWindow && !m_hudCandidateWindow->isDeleted())
+        ? m_hudCandidateWindow.data()
+        : ((m_historyNavIndex >= 0 && m_historyNavIndex < m_windowHistory.size()) ? m_windowHistory.at(m_historyNavIndex) : nullptr);
+    if (anchorWin) {
+        currentValidIdx = validWindows.indexOf(anchorWin);
         if (currentValidIdx < 0) {
             currentValidIdx = 0;
         }

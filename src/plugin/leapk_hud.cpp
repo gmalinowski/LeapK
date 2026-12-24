@@ -67,6 +67,7 @@ void ActiveWindowOutlineEffect::resetHudTransitionState()
     m_hudPrevActiveWindow.clear();
     m_hudCandidateWindow.clear();
     m_shiftCycleActive = false;
+    m_isHistoryNavigating = false;
 }
 
 static void parseBadgeConfigFromJson(OutlineBadge::BadgeConfig &cfg, int &badgePos, int &hudPos, const QJsonObject &obj)
